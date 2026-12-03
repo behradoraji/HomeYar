@@ -123,13 +123,13 @@ export const formatMotorcyclePlate = (parts: MotoPlateParts): string => {
 
 const IranBlueBand: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
   <div
-    className={`bg-[#003399] text-white flex flex-col items-center justify-between shrink-0 select-none ${
+    className={`bg-[#003399] text-[#FFFFFF] flex flex-col items-center justify-between shrink-0 select-none ${
       compact ? 'w-5 py-1 px-0.5' : 'w-7 py-1.5 px-1'
     }`}
   >
     <div className="w-full flex flex-col overflow-hidden rounded-[1px]">
       <span className="h-[2px] bg-[#239f40]" />
-      <span className="h-[2px] bg-white" />
+      <span className="h-[2px] bg-[#FFFFFF]" />
       <span className="h-[2px] bg-[#da0000]" />
     </div>
     <div
@@ -165,7 +165,7 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
       <div className="space-y-1.5">
         <div
           dir="ltr"
-          className="inline-flex items-stretch rounded-xl border-2 border-slate-800 bg-white text-slate-900 overflow-hidden shadow-xs"
+          className="inline-flex items-stretch rounded-xl border-2 border-[#1E293B] bg-[#FFFFFF] text-[#0F172A] overflow-hidden shadow-xs"
         >
           <IranBlueBand />
           <div className="flex flex-col items-center justify-center px-4 py-1.5 gap-1 min-w-[148px]">
@@ -177,7 +177,7 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
               value={parts.top3}
               onChange={(e) => updateMoto({ top3: onlyAsciiDigits(e.target.value, 3) })}
               aria-label="سه رقم بالای پلاک موتور"
-              className="w-24 text-center font-extrabold text-base tracking-[0.22em] text-slate-900 bg-slate-50 border border-slate-200 rounded-md py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
+              className="w-24 text-center font-extrabold text-base tracking-[0.22em] text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-md py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
             />
             <input
               type="text"
@@ -187,7 +187,7 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
               value={parts.bottom5}
               onChange={(e) => updateMoto({ bottom5: onlyAsciiDigits(e.target.value, 5) })}
               aria-label="پنج رقم پایین پلاک موتور"
-              className="w-28 text-center font-extrabold text-base tracking-[0.18em] text-slate-900 bg-slate-50 border border-slate-200 rounded-md py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
+              className="w-28 text-center font-extrabold text-base tracking-[0.18em] text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-md py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
             />
           </div>
         </div>
@@ -208,7 +208,7 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
     <div className="space-y-1.5">
       <div
         dir="ltr"
-        className="flex items-stretch rounded-xl border-2 border-slate-800 bg-white text-slate-900 overflow-hidden shadow-xs max-w-[350px]"
+        className="flex items-stretch rounded-xl border-2 border-[#1E293B] bg-[#FFFFFF] text-[#0F172A] overflow-hidden shadow-xs max-w-[350px]"
       >
         <IranBlueBand />
         <div className="flex-1 flex items-center justify-between gap-1.5 px-2.5 py-2">
@@ -220,7 +220,7 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
             value={car.left2}
             onChange={(e) => updateCar({ left2: onlyAsciiDigits(e.target.value, 2) })}
             aria-label="دو رقم چپ پلاک"
-            className="w-11 text-center font-extrabold text-base text-slate-900 bg-slate-50 border border-slate-200 rounded-md py-1 focus:outline-none focus:border-blue-600 tabular-nums"
+            className="w-11 text-center font-extrabold text-base text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-md py-1 focus:outline-none focus:border-blue-600 tabular-nums"
           />
 
           <select
@@ -228,7 +228,7 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
             onChange={(e) => updateCar({ letter: e.target.value })}
             aria-label="حرف پلاک"
             dir="rtl"
-            className="px-1.5 py-1 text-sm font-black text-slate-900 bg-slate-100 border border-slate-300 rounded-md cursor-pointer focus:outline-none focus:border-blue-600"
+            className="px-1.5 py-1 text-sm font-black text-[#0F172A] bg-[#F1F5F9] border border-[#CBD5E1] rounded-md cursor-pointer focus:outline-none focus:border-blue-600"
           >
             {IRAN_PLATE_LETTERS.map((ltr) => (
               <option key={ltr} value={ltr}>
@@ -245,12 +245,12 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
             value={car.middle3}
             onChange={(e) => updateCar({ middle3: onlyAsciiDigits(e.target.value, 3) })}
             aria-label="سه رقم میانی پلاک"
-            className="w-14 text-center font-extrabold text-base text-slate-900 bg-slate-50 border border-slate-200 rounded-md py-1 focus:outline-none focus:border-blue-600 tabular-nums"
+            className="w-14 text-center font-extrabold text-base text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-md py-1 focus:outline-none focus:border-blue-600 tabular-nums"
           />
         </div>
 
-        <div className="border-l-2 border-slate-800 px-2.5 py-1 flex flex-col items-center justify-center bg-slate-50 shrink-0">
-          <span className="text-[10px] font-bold text-slate-700 leading-none mb-0.5">ایران</span>
+        <div className="border-l-2 border-[#1E293B] px-2.5 py-1 flex flex-col items-center justify-center bg-[#F8FAFC] shrink-0">
+          <span className="text-[10px] font-bold text-[#334155] leading-none mb-0.5">ایران</span>
           <input
             type="text"
             inputMode="numeric"
@@ -259,7 +259,7 @@ export const IranPlateInput: React.FC<IranPlateInputProps> = ({
             value={car.iran2}
             onChange={(e) => updateCar({ iran2: onlyAsciiDigits(e.target.value, 2) })}
             aria-label="کد شهر پلاک ایران"
-            className="w-10 text-center font-extrabold text-sm text-slate-900 bg-white border border-slate-200 rounded-md py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
+            className="w-10 text-center font-extrabold text-sm text-[#0F172A] bg-[#FFFFFF] border border-[#CBD5E1] rounded-md py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
           />
         </div>
       </div>
@@ -295,7 +295,7 @@ export const IranPlateBadge: React.FC<IranPlateBadgeProps> = ({
     return (
       <div
         dir="ltr"
-        className="inline-flex items-stretch rounded-lg border-2 border-slate-800 bg-white text-slate-900 overflow-hidden shadow-2xs"
+        className="inline-flex items-stretch rounded-lg border-2 border-[#1E293B] bg-[#FFFFFF] text-[#0F172A] overflow-hidden shadow-2xs"
       >
         <IranBlueBand compact />
         <div className="px-2.5 py-0.5 flex flex-col items-center justify-center leading-tight tabular-nums font-extrabold text-xs">
@@ -318,7 +318,7 @@ export const IranPlateBadge: React.FC<IranPlateBadgeProps> = ({
   return (
     <div
       dir="ltr"
-      className="inline-flex items-stretch rounded-lg border-2 border-slate-800 bg-white text-slate-900 overflow-hidden shadow-2xs max-w-full"
+      className="inline-flex items-stretch rounded-lg border-2 border-[#1E293B] bg-[#FFFFFF] text-[#0F172A] overflow-hidden shadow-2xs max-w-full"
     >
       <IranBlueBand compact />
       <div className="flex items-center gap-1 px-2 py-1 text-xs font-extrabold tabular-nums">
@@ -326,8 +326,8 @@ export const IranPlateBadge: React.FC<IranPlateBadgeProps> = ({
         <span className="text-[11px] font-black px-0.5">{car.letter}</span>
         <span>{toPersianDigits(car.middle3 || '---')}</span>
       </div>
-      <div className="border-l border-slate-800 px-1.5 py-0.5 flex flex-col items-center justify-center bg-slate-50 leading-none">
-        <span className="text-[7px] font-bold text-slate-700">ایران</span>
+      <div className="border-l border-[#1E293B] px-1.5 py-0.5 flex flex-col items-center justify-center bg-[#F8FAFC] leading-none">
+        <span className="text-[7px] font-bold text-[#334155]">ایران</span>
         <span className="text-[11px] font-extrabold tabular-nums">
           {toPersianDigits(car.iran2 || '--')}
         </span>

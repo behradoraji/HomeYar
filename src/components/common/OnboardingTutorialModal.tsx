@@ -405,7 +405,7 @@ const MotionStageScene: React.FC<{
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0 tabular-nums"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold text-[#FFFFFF] shrink-0 tabular-nums"
                   style={{ backgroundColor: row.accent }}
                 >
                   {isEn ? row.step : toPersianDigits(row.step)}

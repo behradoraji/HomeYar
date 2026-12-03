@@ -644,8 +644,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   </div>
                   <p className="text-[11px] text-[var(--hy-text-muted)] mt-1">
                     {isEn
-                      ? 'Used only to send password recovery codes.'
-                      : 'کد بازیابی رمز عبور در مواقع فراموشی به این ایمیل ارسال می‌شود.'}
+                      ? 'Required for admin verification (clearing data & password recovery).'
+                      : 'الزامی برای مدیران — جهت ارسال کد تایید پاک‌سازی داده‌ها و بازیابی رمز عبور.'}
                   </p>
                 </div>
               </div>

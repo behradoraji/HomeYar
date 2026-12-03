@@ -2332,7 +2332,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onClick={handleDispatchShoppingNotification}
                   className={`flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors ${
                     sendNotifDispatched
-                      ? 'bg-emerald-700 text-white'
+                      ? 'hy-btn-success'
                       : 'hy-btn-primary'
                   }`}
                 >
@@ -2463,7 +2463,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 <select
                   value={shopForm.category}
                   onChange={(e) => setShopForm({ ...shopForm, category: e.target.value as ShoppingCategory })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
                     <option key={k} value={k}>
@@ -2477,7 +2477,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 <select
                   value={shopForm.assignedMemberId}
                   onChange={(e) => setShopForm({ ...shopForm, assignedMemberId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   <option value="">هر یک از اعضا</option>
                   {familyMembers.map((m) => (
@@ -2498,7 +2498,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   step="any"
                   value={shopForm.quantityText}
                   onChange={(e) => setShopForm({ ...shopForm, quantityText: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
               <div>
@@ -2506,7 +2506,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 <select
                   value={shopForm.unitSelect}
                   onChange={(e) => setShopForm({ ...shopForm, unitSelect: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {UNIT_OPTIONS.map((u) => (
                     <option key={u} value={u}>
@@ -2593,7 +2593,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('pQty')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setPurchaseForm({ ...purchaseForm, quantityText: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
 
@@ -2602,7 +2602,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 <select
                   value={purchaseForm.unitSelect}
                   onChange={(e) => setPurchaseForm({ ...purchaseForm, unitSelect: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {UNIT_OPTIONS.map((u) => (
                     <option key={u} value={u}>
@@ -2633,7 +2633,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                     <select
                       value={purchaseForm.warehouseId}
                       onChange={(e) => setPurchaseForm({ ...purchaseForm, warehouseId: e.target.value })}
-                      className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                      className="hy-input w-full px-3 py-1.5 text-xs rounded-lg cursor-pointer"
                     >
                       {warehouses.map((wh) => (
                         <option key={wh.id} value={wh.id}>
@@ -2656,24 +2656,24 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       onChange={(e) =>
                         setPurchaseForm({ ...purchaseForm, minThresholdText: e.target.value })
                       }
-                      className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white"
+                      className="hy-input w-full px-3 py-1.5 text-xs rounded-lg"
                     />
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setPurchasingItem(null)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
+                className="hy-btn-success px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 ثبت خرید و انتقال به انبار
               </button>
@@ -3256,7 +3256,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                 )
                               )
                             }
-                            className="w-full px-3 py-2 text-xs font-semibold border border-stone-200 rounded-lg bg-white"
+                            className="hy-input w-full px-3 py-2 text-xs font-semibold rounded-lg"
                           />
                         </div>
 
@@ -3275,7 +3275,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                 )
                               )
                             }
-                            className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                            className="hy-input w-full px-3 py-2 text-xs rounded-lg cursor-pointer"
                           >
                             {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
                               <option key={k} value={k}>
@@ -3306,7 +3306,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                 )
                               )
                             }
-                            className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white"
+                            className="hy-input w-full px-3 py-2 text-xs rounded-lg"
                           />
                         </div>
 
@@ -3329,7 +3329,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                 )
                               )
                             }
-                            className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                            className="hy-input w-full px-3 py-2 text-xs rounded-lg cursor-pointer"
                           >
                             {UNIT_OPTIONS.map((u) => (
                               <option key={u} value={u}>
@@ -3351,7 +3351,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                   )
                                 )
                               }
-                              className="mt-1.5 w-full px-3 py-1.5 text-xs border border-amber-300 rounded-lg bg-white"
+                              className="hy-input mt-1.5 w-full px-3 py-1.5 text-xs border-amber-300 rounded-lg"
                             />
                           )}
                         </div>
@@ -3405,7 +3405,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         <select
                           value={scanWarehouseId}
                           onChange={(e) => setScanWarehouseId(e.target.value)}
-                          className="grow px-2.5 py-1.5 text-xs border border-amber-300 rounded-lg bg-white cursor-pointer"
+                          className="hy-input grow px-2.5 py-1.5 text-xs border-amber-300 rounded-lg cursor-pointer"
                         >
                           {warehouses.map((wh) => (
                             <option key={wh.id} value={wh.id}>
@@ -3429,18 +3429,18 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsScanModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
               >
                 انصراف
               </button>
               <button
                 type="submit"
                 disabled={scannedRows.filter((r) => r.selected && r.title.trim()).length === 0}
-                className="px-5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                className="hy-btn-success px-5 py-2 text-xs font-semibold disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 ثبت نهایی اقلام خریداری‌شده
               </button>

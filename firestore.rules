@@ -484,7 +484,11 @@ service cloud.firestore {
 
     function isValidNotification(data, homeId, notifId) {
       return data.keys().hasAll(['id', 'homeId', 'title', 'message', 'timestamp', 'type']) &&
-        data.keys().hasOnly(['id', 'homeId', 'title', 'message', 'senderName', 'targetMemberId', 'targetMemberName', 'timestamp', 'type']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'title', 'message', 'senderName',
+          'targetMemberId', 'targetMemberName', 'targetModule', 'targetItemId',
+          'timestamp', 'type'
+        ]) &&
         data.id == notifId &&
         data.homeId == homeId &&
         isValidStr(data.title, 1, 200) &&
@@ -493,7 +497,36 @@ service cloud.firestore {
         isValidStr(data.type, 1, 60) &&
         isOptStr(data, 'senderName', 120) &&
         isOptStr(data, 'targetMemberId', 128) &&
-        isOptStr(data, 'targetMemberName', 120);
+        isOptStr(data, 'targetMemberName', 120) &&
+        isOptStr(data, 'targetModule', 40) &&
+        isOptStr(data, 'targetItemId', 128);
+    }
+
+    function isValidRecurringTemplate(data, homeId, templateId) {
+      return data.keys().hasAll([
+          'id', 'homeId', 'title', 'kind', 'category',
+          'amount', 'dayOfMonth', 'autoGenerate', 'isActive', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'title', 'kind', 'category', 'amount', 'dayOfMonth',
+          'provider', 'billingId', 'paymentId', 'notes',
+          'autoGenerate', 'isActive', 'lastGeneratedMonth', 'createdAt'
+        ]) &&
+        data.id == templateId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        data.kind in ['bill', 'expense'] &&
+        isValidStr(data.category, 1, 60) &&
+        data.amount is number && data.amount >= 0 &&
+        data.dayOfMonth is number && data.dayOfMonth >= 1 && data.dayOfMonth <= 29 &&
+        data.autoGenerate is bool &&
+        data.isActive is bool &&
+        isValidStr(data.createdAt, 1, 60) &&
+        isOptStr(data, 'provider', 120) &&
+        isOptStr(data, 'billingId', 80) &&
+        isOptStr(data, 'paymentId', 80) &&
+        isOptStr(data, 'notes', 1000) &&
+        isOptStr(data, 'lastGeneratedMonth', 30);
     }
 
     function isValidCalendarNote(data, homeId, noteId) {
@@ -784,6 +817,14 @@ service cloud.firestore {
         allow create: if isValidId(homeId) && isValidId(notifId) && isHomeMember(homeId) && isValidNotification(incoming(), homeId, notifId);
         allow update: if false;
         allow delete: if isValidId(homeId) && isValidId(notifId) && isHomeMember(homeId);
+      }
+
+      // Recurring Monthly Templates (Bills & Fixed Expenses)
+      match /recurringTemplates/{templateId} {
+        allow get: if isValidId(homeId) && isValidId(templateId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(templateId) && isHomeAdmin(homeId) && isValidRecurringTemplate(incoming(), homeId, templateId);
+        allow delete: if isValidId(homeId) && isValidId(templateId) && isHomeAdmin(homeId);
       }
 
       // Calendar Notes

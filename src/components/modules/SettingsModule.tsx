@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AppLanguage,
   Asset,
@@ -27,8 +27,12 @@ import { playNotificationSound } from '../../utils/notificationSound';
 import { exportHomeExcelReport } from '../../utils/exportReports';
 import { toPersianDigits } from '../../utils/formatters';
 import {
+  BackupPreviewSummary,
+  downloadHomeYarBackupFile,
   isEmbeddedIframe,
+  parseAndValidateBackup,
   requestBrowserNotificationPermission,
+  restoreFullBackup,
   triggerBrowserNotification,
 } from '../../services/storageService';
 import {
@@ -55,6 +59,9 @@ import {
   PlayCircle,
   ExternalLink,
   AlertTriangle,
+  Download,
+  Upload,
+  HardDriveDownload,
 } from 'lucide-react';
 import { ONBOARDING_SECTIONS } from '../common/OnboardingTutorialModal';
 
@@ -85,6 +92,7 @@ interface SettingsModuleProps {
   assets?: Asset[];
   onOpenSyncModal: () => void;
   onOpenResetConfirm: () => void;
+  onBackupRestored?: () => void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -154,10 +162,14 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
   assets = [],
   onOpenSyncModal,
   onOpenResetConfirm,
+  onBackupRestored,
   onShowToast,
 }) => {
   const isEn = language === 'en';
   const [activeTab, setActiveTab] = useState<SettingsTab>('theme');
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupPreview, setBackupPreview] = useState<BackupPreviewSummary | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
 
   const effectiveTheme = previewTheme || activeTheme;
   const effectiveMode = previewThemeMode || activeThemeMode;
@@ -266,6 +278,61 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
     onShowToast?.(isEn ? 'Excel report exported.' : 'فایل گزارش اکسل با موفقیت دانلود شد.');
   };
 
+  const handleDownloadBackup = () => {
+    try {
+      const info = downloadHomeYarBackupFile();
+      setBackupError(null);
+      onShowToast?.(
+        isEn
+          ? `Backup downloaded (${info.homesCount} homes, ${info.recordsCount} records).`
+          : `فایل پشتیبان با موفقیت دانلود شد (${toPersianDigits(info.homesCount)} خانه و ${toPersianDigits(info.recordsCount)} رکورد).`
+      );
+    } catch {
+      onShowToast?.(isEn ? 'Failed to generate backup file.' : 'خطا در ایجاد فایل پشتیبان.');
+    }
+  };
+
+  const handleSelectBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupError(null);
+    setBackupPreview(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const summary = parseAndValidateBackup(reader.result);
+      if (!summary.valid) {
+        setBackupError(summary.error || (isEn ? 'Invalid backup file.' : 'فایل پشتیبان معتبر نیست.'));
+      } else {
+        setBackupPreview(summary);
+      }
+    };
+    reader.onerror = () => {
+      setBackupError(isEn ? 'Could not read selected file.' : 'خواندن فایل انتخاب‌شده امکان‌پذیر نبود.');
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const handleConfirmRestoreBackup = () => {
+    if (!backupPreview?.valid || !backupPreview.payload) return;
+    try {
+      const result = restoreFullBackup(backupPreview.payload);
+      setBackupPreview(null);
+      setBackupError(null);
+      onBackupRestored?.();
+      onShowToast?.(
+        isEn
+          ? `Restored ${result.homesCount} homes and ${result.recordsCount} records.`
+          : `پشتیبان با موفقیت بارگذاری شد (${toPersianDigits(result.homesCount)} خانه و ${toPersianDigits(result.recordsCount)} رکورد).`
+      );
+    } catch {
+      setBackupError(
+        isEn ? 'Failed to restore backup data.' : 'بازیابی اطلاعات از فایل پشتیبان با خطا مواجه شد.'
+      );
+    }
+  };
+
   const tabs: Array<{
     id: SettingsTab;
     icon: React.FC<{ className?: string }>;
@@ -274,7 +341,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
   }> = [
     { id: 'theme', icon: Palette, labelFa: 'ظاهر و تم پنل', labelEn: 'Themes & Look' },
     { id: 'notifications', icon: Bell, labelFa: 'اعلان و صدا', labelEn: 'Alerts & Sound' },
-    { id: 'data', icon: FileSpreadsheet, labelFa: 'اکسل، همگام‌سازی و دیتا', labelEn: 'Data & Sync' },
+    { id: 'data', icon: FileSpreadsheet, labelFa: 'بکاپ، اکسل و همگام‌سازی', labelEn: 'Backup & Data' },
     { id: 'tutorial', icon: GraduationCap, labelFa: 'آموزش بخش‌ها', labelEn: 'App Tour' },
   ];
 
@@ -407,7 +474,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
               <div className="flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
                 <h3 className="text-xs font-bold text-[var(--hy-text)]">
-                  {isEn ? '6 Panel Themes' : 'انتخاب سریع از ۶ تم اختصاصی'}
+                  {isEn ? '9 Multi-Color Luxury Themes' : 'انتخاب از ۹ تم لوکس و چندرنگ'}
                 </h3>
               </div>
               <span className="text-[10px] text-[var(--hy-text-subtle)]">
@@ -415,7 +482,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {PANEL_THEMES.map((themeItem) => {
                 const isPreviewCard = previewTheme === themeItem.id;
                 const isSavedCard = activeTheme === themeItem.id;
@@ -425,24 +492,30 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
                 return (
                   <div
                     key={themeItem.id}
-                    className={`p-2 rounded-xl border bg-[var(--hy-surface-muted)] flex flex-col justify-between gap-2 transition-all ${
+                    className={`p-2.5 rounded-xl border bg-[var(--hy-surface-muted)] flex flex-col justify-between gap-2 transition-all ${
                       isPreviewCard || isSavedCard
                         ? 'border-[var(--hy-primary)] ring-1 ring-[var(--hy-primary)] bg-[var(--hy-surface-elevated)]'
                         : 'border-[var(--hy-border)] hover:border-[var(--hy-border-strong)]'
                     }`}
                   >
-                    {/* Crisp Color Palette Strip */}
+                    {/* Crisp 5-Tone Luxury Color & Hero Strip */}
                     <div
                       className="h-7 rounded-lg overflow-hidden flex border"
                       style={{ borderColor: `${palette.text}22` }}
                     >
-                      <div className="flex-1" style={{ backgroundColor: palette.canvas }} />
-                      <div className="w-4" style={{ backgroundColor: palette.surface }} />
-                      <div className="w-3.5" style={{ backgroundColor: palette.secondary }} />
+                      <div
+                        className="flex-1"
+                        style={{
+                          background: `linear-gradient(135deg, ${palette.heroFrom}, ${palette.heroTo})`,
+                        }}
+                      />
+                      <div className="w-5" style={{ backgroundColor: palette.canvas }} />
                       <div className="w-4" style={{ backgroundColor: palette.primary }} />
+                      <div className="w-4" style={{ backgroundColor: palette.secondary }} />
+                      <div className="w-4" style={{ backgroundColor: palette.accent }} />
                     </div>
 
-                    {/* Title + Tiny Active Tag */}
+                    {/* Title + Contrast-Safe Active Tag */}
                     <div className="min-w-0">
                       <div className="flex items-center justify-between gap-1">
                         <h4 className="font-bold text-[11px] text-[var(--hy-text)] truncate">
@@ -453,10 +526,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
                             className="text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0"
                             style={{
                               backgroundColor: isPreviewCard ? palette.secondary : palette.primary,
-                              color:
-                                !isPreviewCard && themeItem.id === 'midnight_luxury' && darkSample
-                                  ? '#101520'
-                                  : '#FFFFFF',
+                              color: isPreviewCard ? '#101520' : palette.primaryContrast,
                             }}
                           >
                             {isPreviewCard ? (isEn ? 'Prev' : 'نمایش') : isEn ? 'Active' : 'فعلی'}
@@ -532,7 +602,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
                         isEn ? 'Colors reset to defaults.' : 'رنگ‌ها به پیش‌فرض تم بازگشت.'
                       );
                     }}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface-muted)] hover:bg-rose-50 hover:text-rose-700 text-[var(--hy-text-muted)] cursor-pointer transition-colors"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface-muted)] hover:bg-rose-500/12 hover:text-rose-600 text-[var(--hy-text-muted)] cursor-pointer transition-colors"
                   >
                     <RotateCcw className="w-3 h-3" />
                     <span>{isEn ? 'Reset' : 'بازنشانی'}</span>
@@ -753,7 +823,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 {browserPerm === 'granted' ? (
                   <>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>{isEn ? 'Active' : 'فعال است'}</span>
                     </span>
@@ -804,7 +874,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
                   href={standaloneUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white shrink-0 transition-colors"
+                  className="hy-btn-warning inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold shrink-0 transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>{isEn ? 'Open Standalone Tab' : 'باز کردن در تب مستقل'}</span>
@@ -917,9 +987,132 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
         </div>
       )}
 
-      {/* TAB 3: EXCEL EXPORT, SYNC & DANGER ZONE */}
+      {/* TAB 3: BACKUP, EXCEL EXPORT, SYNC & DANGER ZONE */}
       {activeTab === 'data' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* Full JSON Backup & Restore */}
+          <div className="md:col-span-2 hy-card p-4 rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[var(--hy-primary-soft)] text-[var(--hy-primary)] flex items-center justify-center shrink-0">
+                  <HardDriveDownload className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[var(--hy-text)]">
+                    {isEn ? 'Full Backup & Restore (.json)' : 'پشتیبان‌گیری کامل و بارگذاری مجدد (Backup / Restore)'}
+                  </h3>
+                  <p className="text-[11px] text-[var(--hy-text-muted)]">
+                    {isEn
+                      ? 'Save a complete JSON snapshot of all homes, transactions, assets, tasks, vehicles, and settings — restore anytime'
+                      : 'دریافت فایل پشتیبان کامل از تمامی خانه‌ها، مالی، اقساط، خودروها، وظایف، اسناد و تنظیمات و بازیابی سریع در هر زمان'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleSelectBackupFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={handleDownloadBackup}
+                  className="hy-btn-primary flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shadow-xs"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Download Backup' : 'دریافت فایل پشتیبان'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] border border-[var(--hy-border)] hover:border-[var(--hy-primary-soft-border)] text-[var(--hy-text)] cursor-pointer transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+                  <span>{isEn ? 'Restore from File' : 'بارگذاری از فایل پشتیبان'}</span>
+                </button>
+              </div>
+            </div>
+
+            {backupError && (
+              <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/35 text-[11px] text-[var(--hy-text)] flex items-center justify-between gap-2">
+                <span>{backupError}</span>
+                <button
+                  type="button"
+                  onClick={() => setBackupError(null)}
+                  className="p-0.5 cursor-pointer opacity-75 hover:opacity-100"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {backupPreview?.valid && (
+              <div className="p-3 rounded-lg bg-[var(--hy-primary-soft)] border border-[var(--hy-primary-soft-border)] flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1 text-[11px] text-[var(--hy-text)]">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+                    <span>
+                      {isEn ? 'Backup File Ready to Restore' : 'فایل پشتیبان معتبر و آماده بارگذاری است'}
+                    </span>
+                  </div>
+                  <div className="text-[var(--hy-text-muted)] flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                    <span>
+                      {isEn ? 'Homes:' : 'تعداد خانه‌ها:'}{' '}
+                      <strong className="text-[var(--hy-text)]">
+                        {isEn ? backupPreview.homesCount : toPersianDigits(backupPreview.homesCount)}
+                      </strong>
+                    </span>
+                    <span>
+                      {isEn ? 'Total records:' : 'تعداد رکوردها:'}{' '}
+                      <strong className="text-[var(--hy-text)]">
+                        {isEn ? backupPreview.recordsCount : toPersianDigits(backupPreview.recordsCount)}
+                      </strong>
+                    </span>
+                    {backupPreview.exportedAt && (
+                      <span>
+                        {isEn ? 'Date:' : 'تاریخ ایجاد:'}{' '}
+                        <strong className="text-[var(--hy-text)]">
+                          {new Date(backupPreview.exportedAt).toLocaleString(isEn ? 'en-US' : 'fa-IR')}
+                        </strong>
+                      </span>
+                    )}
+                    {backupPreview.homeNames.length > 0 && (
+                      <span>
+                        ({backupPreview.homeNames.join('، ')})
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-[var(--hy-text)] font-semibold">
+                    {isEn
+                      ? 'Confirming will replace current local data with this backup.'
+                      : 'با تأیید، داده‌های فعلی پنل با اطلاعات این فایل پشتیبان جایگزین و بارگذاری می‌شود.'}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setBackupPreview(null)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface)] border border-[var(--hy-border)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] cursor-pointer"
+                  >
+                    {isEn ? 'Cancel' : 'انصراف'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmRestoreBackup}
+                    className="hy-btn-primary flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shadow-xs"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Confirm & Restore' : 'تأیید و بارگذاری مجدد'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Excel Export */}
           <div className="hy-card p-4 rounded-xl flex flex-col justify-between gap-3">
             <div className="space-y-1">
@@ -1010,14 +1203,16 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
           </div>
 
           {/* Danger Zone: Clear All Data */}
-          <div className="md:col-span-2 p-3.5 rounded-xl border border-rose-300 bg-rose-50/70 dark:bg-rose-950/25 dark:border-rose-800/60 flex flex-wrap items-center justify-between gap-3">
+          <div className="md:col-span-2 p-4 rounded-xl border border-rose-500/40 bg-rose-500/10 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <div className="w-8 h-8 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-600 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-4 h-4" />
+              </div>
               <div className="min-w-0">
-                <div className="text-xs font-bold text-rose-900 dark:text-rose-200">
+                <div className="text-xs font-bold text-[var(--hy-text)]">
                   {isEn ? 'Reset & Clear All App Data' : 'پاک‌سازی کامل تمامی داده‌های برنامه'}
                 </div>
-                <div className="text-[11px] text-rose-700 dark:text-rose-300/80">
+                <div className="text-[11px] text-[var(--hy-text-muted)] mt-0.5 leading-relaxed">
                   {isEn
                     ? 'Deletes all transactions, tasks, shopping, inventory, and assets to start fresh.'
                     : 'تمام تراکنش‌ها، وظایف، لیست خرید، انبارک‌ها و اموال حذف و پنل خام می‌شود.'}
@@ -1028,7 +1223,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
             <button
               type="button"
               onClick={onOpenResetConfirm}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-[#FFFFFF] cursor-pointer shrink-0 shadow-xs"
+              className="hy-btn-danger flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 shadow-xs"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>{isEn ? 'Clear All Data' : 'پاک کردن تمام دیتاها'}</span>

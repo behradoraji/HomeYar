@@ -211,7 +211,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="px-2.5 pb-1.5 flex items-center gap-2">
                 <span
                   className="w-1.5 h-3.5 rounded-full shrink-0"
-                  style={{ backgroundColor: 'var(--hy-primary)' }}
+                  style={{
+                    backgroundColor:
+                      idx % 3 === 0
+                        ? 'var(--hy-primary)'
+                        : idx % 3 === 1
+                          ? 'var(--hy-secondary)'
+                          : 'var(--hy-accent, var(--hy-secondary))',
+                  }}
                   aria-hidden="true"
                 />
                 <span
@@ -263,10 +270,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 backgroundColor: 'rgba(255,255,255,0.22)',
                                 color: 'var(--hy-primary-contrast)',
                               }
-                            : {
-                                backgroundColor: 'var(--hy-primary-soft)',
-                                color: 'var(--hy-primary)',
-                              }
+                            : idx % 2 === 1
+                              ? {
+                                  backgroundColor: 'var(--hy-secondary-soft)',
+                                  color: 'var(--hy-secondary)',
+                                }
+                              : {
+                                  backgroundColor: 'var(--hy-primary-soft)',
+                                  color: 'var(--hy-primary)',
+                                }
                         }
                       >
                         {toPersianDigits(item.badge, language)}

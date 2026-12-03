@@ -97,7 +97,7 @@ export const PWAInstallButton: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-amber-800 rounded-lg cursor-pointer"
+                  className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   متوجه شدم
                 </button>

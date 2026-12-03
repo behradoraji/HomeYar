@@ -379,12 +379,38 @@
         "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "senderName": { "type": "string", "maxLength": 120 },
         "targetMemberId": { "type": "string", "maxLength": 128 },
         "targetMemberName": { "type": "string", "maxLength": 120 },
+        "targetModule": { "type": "string", "maxLength": 40 },
+        "targetItemId": { "type": "string", "maxLength": 128 },
         "timestamp": { "type": "string", "maxLength": 60 },
         "type": { "type": "string", "maxLength": 60 }
       },
       "required": ["id", "homeId", "title", "message", "timestamp", "type"]
+    },
+    "RecurringTemplate": {
+      "title": "RecurringTemplate",
+      "description": "Monthly recurring utility bill or fixed household expense template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "kind": { "type": "string", "enum": ["bill", "expense"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "amount": { "type": "number" },
+        "dayOfMonth": { "type": "number" },
+        "provider": { "type": "string", "maxLength": 120 },
+        "billingId": { "type": "string", "maxLength": 80 },
+        "paymentId": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "autoGenerate": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "lastGeneratedMonth": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "homeId", "title", "kind", "category", "amount", "dayOfMonth", "autoGenerate", "isActive", "createdAt"]
     },
     "CalendarNote": {
       "title": "CalendarNote",
@@ -507,7 +533,11 @@
     },
     "/homes/{homeId}/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
-      "description": "Targeted household notifications."
+      "description": "Targeted household notifications with deep-link module and item targeting."
+    },
+    "/homes/{homeId}/recurringTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/RecurringTemplate" },
+      "description": "Monthly recurring bill and fixed expense templates."
     },
     "/homes/{homeId}/calendarNotes/{noteId}": {
       "schema": { "$ref": "#/entities/CalendarNote" },

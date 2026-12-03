@@ -602,7 +602,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
             <button
               type="button"
               onClick={() => openCourierWithLists([justAssignedTask.id], [], [])}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold cursor-pointer transition-colors"
+              className="hy-btn-success flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors"
             >
               <Share2 className="w-3.5 h-3.5" />
               <span>ارسال در پیام‌رسان</span>
@@ -882,16 +882,16 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
         <>
 
       {/* Search & Filters Bar */}
-      <div className="p-4 rounded-xl bg-white border border-stone-300/80 shadow-xs space-y-3 text-xs">
+      <div className="hy-card p-4 rounded-xl space-y-3 text-xs">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[var(--hy-text-subtle)] absolute right-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="جستجوی عنوان وظیفه یا مسئول..."
-              className="w-full pr-8 pl-3 py-2 text-xs border border-stone-200 rounded-lg bg-stone-50/70 focus:bg-white focus:outline-hidden focus:border-amber-600"
+              className="hy-input w-full pr-8 pl-3 py-2 text-xs rounded-lg"
             />
           </div>
 
@@ -899,7 +899,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
             <select
               value={filterMemberId}
               onChange={(e) => setFilterMemberId(e.target.value)}
-              className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-stone-50/70 text-stone-800 cursor-pointer"
+              className="hy-input w-full px-3 py-2 rounded-lg cursor-pointer"
             >
               <option value="all">همه اعضای خانه (مسئول)</option>
               {members.map((m) => (
@@ -914,7 +914,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
             <select
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
-              className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-stone-50/70 text-stone-800 cursor-pointer"
+              className="hy-input w-full px-3 py-2 rounded-lg cursor-pointer"
             >
               <option value="all">همه دسته‌بندی‌ها</option>
               {taskCategories.map((cat) => (

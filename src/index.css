@@ -37,10 +37,12 @@
   --hy-primary-soft: #E5EFE7;
   --hy-primary-soft-border: #C4D9C9;
   --hy-primary-contrast: #FFFFFF;
-  --hy-secondary: #7E8C69;
-  --hy-secondary-soft: #EEF1E6;
-  --hy-hero-from: #1F3528;
-  --hy-hero-to: #345240;
+  --hy-secondary: #B3822D;
+  --hy-secondary-soft: #FAF1DF;
+  --hy-accent: #9E5338;
+  --hy-accent-soft: #F9EAE4;
+  --hy-hero-from: #1C3628;
+  --hy-hero-to: #3D634B;
   --hy-shadow: 0 1px 2px rgba(27, 36, 30, 0.05), 0 8px 24px -12px rgba(27, 36, 30, 0.1);
   --hy-shadow-lg: 0 18px 40px -16px rgba(27, 36, 30, 0.16);
 
@@ -73,7 +75,7 @@
 :root[data-theme='homey_sage'].dark {
   color-scheme: dark;
   --hy-bg: #101512;
-  --hy-bg-accent: radial-gradient(circle at 85% 8%, rgba(111, 176, 137, 0.1), transparent 45%), radial-gradient(circle at 12% 88%, rgba(163, 184, 140, 0.08), transparent 40%);
+  --hy-bg-accent: radial-gradient(circle at 85% 8%, rgba(111, 176, 137, 0.12), transparent 45%), radial-gradient(circle at 12% 88%, rgba(223, 182, 100, 0.1), transparent 42%);
   --hy-surface: #171F1A;
   --hy-surface-elevated: #1E2822;
   --hy-surface-muted: #243029;
@@ -89,10 +91,12 @@
   --hy-primary-soft: rgba(111, 176, 137, 0.16);
   --hy-primary-soft-border: rgba(111, 176, 137, 0.34);
   --hy-primary-contrast: #0D1711;
-  --hy-secondary: #A3B88C;
-  --hy-secondary-soft: rgba(163, 184, 140, 0.14);
-  --hy-hero-from: #0C1510;
-  --hy-hero-to: #1C3125;
+  --hy-secondary: #DFB664;
+  --hy-secondary-soft: rgba(223, 182, 100, 0.16);
+  --hy-accent: #E0886B;
+  --hy-accent-soft: rgba(224, 136, 107, 0.15);
+  --hy-hero-from: #0B140F;
+  --hy-hero-to: #234230;
   --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 28px -12px rgba(0, 0, 0, 0.45);
   --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.6);
 
@@ -123,12 +127,12 @@
 }
 
 /* ============================================================================
-   2. MEDITERRANEAN (Terracotta, Warm Sand, Muted Orange, Olive Green)
+   2. MEDITERRANEAN (Terracotta, Aegean Teal, Tuscan Gold)
    ============================================================================ */
 :root[data-theme='mediterranean'] {
   color-scheme: light;
   --hy-bg: #FAF3E8;
-  --hy-bg-accent: radial-gradient(circle at 88% 10%, rgba(184, 78, 50, 0.08), transparent 42%), radial-gradient(circle at 12% 85%, rgba(94, 116, 72, 0.07), transparent 40%);
+  --hy-bg-accent: radial-gradient(circle at 88% 10%, rgba(184, 78, 50, 0.09), transparent 42%), radial-gradient(circle at 12% 85%, rgba(22, 111, 123, 0.09), transparent 42%);
   --hy-surface: #FFFDF9;
   --hy-surface-elevated: #FFFFFF;
   --hy-surface-muted: #F2E5D4;
@@ -144,10 +148,12 @@
   --hy-primary-soft: #FCECE6;
   --hy-primary-soft-border: #F2C7B8;
   --hy-primary-contrast: #FFFFFF;
-  --hy-secondary: #5E7448;
-  --hy-secondary-soft: #ECF1E5;
+  --hy-secondary: #166F7B;
+  --hy-secondary-soft: #E5F3F5;
+  --hy-accent: #B88021;
+  --hy-accent-soft: #FBF1DC;
   --hy-hero-from: #4A2117;
-  --hy-hero-to: #7D3B26;
+  --hy-hero-to: #1E545E;
   --hy-shadow: 0 1px 2px rgba(40, 28, 21, 0.05), 0 8px 24px -12px rgba(40, 28, 21, 0.1);
   --hy-shadow-lg: 0 18px 40px -16px rgba(40, 28, 21, 0.16);
 
@@ -180,7 +186,7 @@
 :root[data-theme='mediterranean'].dark {
   color-scheme: dark;
   --hy-bg: #171210;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(224, 122, 95, 0.11), transparent 44%), radial-gradient(circle at 12% 85%, rgba(148, 175, 121, 0.08), transparent 40%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(224, 122, 95, 0.12), transparent 44%), radial-gradient(circle at 12% 85%, rgba(78, 197, 209, 0.1), transparent 42%);
   --hy-surface: #211916;
   --hy-surface-elevated: #2A201C;
   --hy-surface-muted: #342722;
@@ -196,10 +202,12 @@
   --hy-primary-soft: rgba(224, 122, 95, 0.16);
   --hy-primary-soft-border: rgba(224, 122, 95, 0.34);
   --hy-primary-contrast: #1A0F0C;
-  --hy-secondary: #94AF79;
-  --hy-secondary-soft: rgba(148, 175, 121, 0.15);
-  --hy-hero-from: #22130F;
-  --hy-hero-to: #47251B;
+  --hy-secondary: #4EC5D1;
+  --hy-secondary-soft: rgba(78, 197, 209, 0.15);
+  --hy-accent: #E8B959;
+  --hy-accent-soft: rgba(232, 185, 89, 0.15);
+  --hy-hero-from: #21120E;
+  --hy-hero-to: #193C44;
   --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 12px 28px -12px rgba(0, 0, 0, 0.5);
   --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.65);
 
@@ -230,12 +238,12 @@
 }
 
 /* ============================================================================
-   3. OCEAN BREEZE (Deep Teal, Turquoise, Soft Blue, Light Neutral)
+   3. OCEAN BREEZE (Deep Teal, Cobalt Blue, Coral Gold)
    ============================================================================ */
 :root[data-theme='ocean_breeze'] {
   color-scheme: light;
   --hy-bg: #F0F6F7;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(15, 109, 122, 0.08), transparent 44%), radial-gradient(circle at 12% 85%, rgba(37, 150, 190, 0.08), transparent 42%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(15, 109, 122, 0.09), transparent 44%), radial-gradient(circle at 12% 85%, rgba(37, 99, 235, 0.08), transparent 42%);
   --hy-surface: #FFFFFF;
   --hy-surface-elevated: #FFFFFF;
   --hy-surface-muted: #E3EFF2;
@@ -251,10 +259,12 @@
   --hy-primary-soft: #E0F4F6;
   --hy-primary-soft-border: #B3E0E6;
   --hy-primary-contrast: #FFFFFF;
-  --hy-secondary: #2596BE;
-  --hy-secondary-soft: #E5F3FA;
-  --hy-hero-from: #0A3842;
-  --hy-hero-to: #146472;
+  --hy-secondary: #2563EB;
+  --hy-secondary-soft: #E8F0FE;
+  --hy-accent: #C4643B;
+  --hy-accent-soft: #FDEEE7;
+  --hy-hero-from: #0A3540;
+  --hy-hero-to: #1D4ED8;
   --hy-shadow: 0 1px 2px rgba(15, 35, 40, 0.05), 0 8px 24px -12px rgba(15, 35, 40, 0.1);
   --hy-shadow-lg: 0 18px 40px -16px rgba(15, 35, 40, 0.15);
 
@@ -287,7 +297,7 @@
 :root[data-theme='ocean_breeze'].dark {
   color-scheme: dark;
   --hy-bg: #0A1317;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(62, 193, 203, 0.11), transparent 44%), radial-gradient(circle at 12% 85%, rgba(96, 165, 250, 0.08), transparent 42%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(62, 193, 203, 0.12), transparent 44%), radial-gradient(circle at 12% 85%, rgba(242, 154, 109, 0.08), transparent 42%);
   --hy-surface: #111F24;
   --hy-surface-elevated: #172A31;
   --hy-surface-muted: #1D343C;
@@ -305,8 +315,10 @@
   --hy-primary-contrast: #061A1D;
   --hy-secondary: #60A5FA;
   --hy-secondary-soft: rgba(96, 165, 250, 0.15);
-  --hy-hero-from: #07191F;
-  --hy-hero-to: #113C47;
+  --hy-accent: #F29A6D;
+  --hy-accent-soft: rgba(242, 154, 109, 0.15);
+  --hy-hero-from: #06161C;
+  --hy-hero-to: #16376B;
   --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(0, 0, 0, 0.5);
   --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.65);
 
@@ -337,12 +349,12 @@
 }
 
 /* ============================================================================
-   4. LAVENDER DREAM (Lavender, Soft Purple, Pastel Pink, Warm Ivory)
+   4. LAVENDER DREAM (Velvet Violet, Rose Quartz, Champagne Gold)
    ============================================================================ */
 :root[data-theme='lavender_dream'] {
   color-scheme: light;
   --hy-bg: #FAF6FC;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(110, 76, 158, 0.08), transparent 44%), radial-gradient(circle at 12% 85%, rgba(200, 109, 142, 0.08), transparent 40%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(110, 76, 158, 0.09), transparent 44%), radial-gradient(circle at 12% 85%, rgba(200, 92, 132, 0.08), transparent 40%);
   --hy-surface: #FFFFFF;
   --hy-surface-elevated: #FFFFFF;
   --hy-surface-muted: #F1EAF7;
@@ -358,10 +370,12 @@
   --hy-primary-soft: #F1EAFA;
   --hy-primary-soft-border: #D8C5F0;
   --hy-primary-contrast: #FFFFFF;
-  --hy-secondary: #C86D8E;
+  --hy-secondary: #C85C84;
   --hy-secondary-soft: #FCEBF2;
-  --hy-hero-from: #32204D;
-  --hy-hero-to: #5B3E87;
+  --hy-accent: #B38229;
+  --hy-accent-soft: #FAF1DC;
+  --hy-hero-from: #2C1B47;
+  --hy-hero-to: #6B3468;
   --hy-shadow: 0 1px 2px rgba(34, 26, 44, 0.05), 0 8px 24px -12px rgba(34, 26, 44, 0.1);
   --hy-shadow-lg: 0 18px 40px -16px rgba(34, 26, 44, 0.15);
 
@@ -394,7 +408,7 @@
 :root[data-theme='lavender_dream'].dark {
   color-scheme: dark;
   --hy-bg: #130F1A;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(180, 151, 231, 0.11), transparent 44%), radial-gradient(circle at 12% 85%, rgba(229, 152, 181, 0.08), transparent 40%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(180, 151, 231, 0.12), transparent 44%), radial-gradient(circle at 12% 85%, rgba(230, 189, 106, 0.09), transparent 42%);
   --hy-surface: #1D1727;
   --hy-surface-elevated: #261E34;
   --hy-surface-muted: #2F2540;
@@ -410,10 +424,12 @@
   --hy-primary-soft: rgba(180, 151, 231, 0.16);
   --hy-primary-soft-border: rgba(180, 151, 231, 0.34);
   --hy-primary-contrast: #160F24;
-  --hy-secondary: #E598B5;
-  --hy-secondary-soft: rgba(229, 152, 181, 0.15);
-  --hy-hero-from: #1A1129;
-  --hy-hero-to: #342352;
+  --hy-secondary: #EC8CB0;
+  --hy-secondary-soft: rgba(236, 140, 176, 0.15);
+  --hy-accent: #E6BD6A;
+  --hy-accent-soft: rgba(230, 189, 106, 0.15);
+  --hy-hero-from: #170E26;
+  --hy-hero-to: #472252;
   --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 12px 28px -12px rgba(0, 0, 0, 0.5);
   --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.65);
 
@@ -444,12 +460,12 @@
 }
 
 /* ============================================================================
-   5. SUNSET (Coral, Peach, Amber, Warm Beige)
+   5. SUNSET (Sunset Crimson Coral, Saffron Gold, Twilight Indigo)
    ============================================================================ */
 :root[data-theme='sunset'] {
   color-scheme: light;
   --hy-bg: #FBF4ED;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(201, 83, 59, 0.09), transparent 44%), radial-gradient(circle at 12% 85%, rgba(212, 130, 28, 0.08), transparent 42%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(201, 74, 56, 0.09), transparent 44%), radial-gradient(circle at 12% 85%, rgba(75, 71, 143, 0.08), transparent 42%);
   --hy-surface: #FFFFFF;
   --hy-surface-elevated: #FFFFFF;
   --hy-surface-muted: #F5E6D7;
@@ -460,15 +476,17 @@
   --hy-text: #2A1B15;
   --hy-text-muted: #5E473C;
   --hy-text-subtle: #785F53;
-  --hy-primary: #C9533B;
-  --hy-primary-hover: #AC412B;
+  --hy-primary: #C94A38;
+  --hy-primary-hover: #AC3B2B;
   --hy-primary-soft: #FDECE6;
   --hy-primary-soft-border: #F5C3B3;
   --hy-primary-contrast: #FFFFFF;
-  --hy-secondary: #D4821C;
+  --hy-secondary: #C97F16;
   --hy-secondary-soft: #FEF4E2;
-  --hy-hero-from: #4D2118;
-  --hy-hero-to: #914328;
+  --hy-accent: #4B478F;
+  --hy-accent-soft: #ECEBF8;
+  --hy-hero-from: #451822;
+  --hy-hero-to: #8C3E26;
   --hy-shadow: 0 1px 2px rgba(42, 27, 21, 0.05), 0 8px 24px -12px rgba(42, 27, 21, 0.1);
   --hy-shadow-lg: 0 18px 40px -16px rgba(42, 27, 21, 0.16);
 
@@ -500,15 +518,15 @@
 
 :root[data-theme='sunset'].dark {
   color-scheme: dark;
-  --hy-bg: #18110F;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(242, 132, 102, 0.12), transparent 44%), radial-gradient(circle at 12% 85%, rgba(245, 176, 65, 0.08), transparent 42%);
-  --hy-surface: #231916;
-  --hy-surface-elevated: #2D201C;
-  --hy-surface-muted: #372722;
-  --hy-sidebar-bg: #1D1412;
-  --hy-header-bg: rgba(29, 20, 18, 0.88);
-  --hy-border: #422F29;
-  --hy-border-strong: #594038;
+  --hy-bg: #181111;
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(242, 132, 102, 0.12), transparent 44%), radial-gradient(circle at 12% 85%, rgba(139, 134, 219, 0.1), transparent 42%);
+  --hy-surface: #23191A;
+  --hy-surface-elevated: #2D2021;
+  --hy-surface-muted: #372729;
+  --hy-sidebar-bg: #1D1415;
+  --hy-header-bg: rgba(29, 20, 21, 0.88);
+  --hy-border: #422F31;
+  --hy-border-strong: #594043;
   --hy-text: #FAF1EC;
   --hy-text-muted: #CFB8AE;
   --hy-text-subtle: #AE958B;
@@ -517,24 +535,26 @@
   --hy-primary-soft: rgba(242, 132, 102, 0.16);
   --hy-primary-soft-border: rgba(242, 132, 102, 0.34);
   --hy-primary-contrast: #1C0E0A;
-  --hy-secondary: #F5B041;
-  --hy-secondary-soft: rgba(245, 176, 65, 0.15);
-  --hy-hero-from: #24130F;
-  --hy-hero-to: #54281D;
+  --hy-secondary: #F5B642;
+  --hy-secondary-soft: rgba(245, 182, 66, 0.15);
+  --hy-accent: #8B86DB;
+  --hy-accent-soft: rgba(139, 134, 219, 0.15);
+  --hy-hero-from: #1E0E17;
+  --hy-hero-to: #592924;
   --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 12px 28px -12px rgba(0, 0, 0, 0.5);
   --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.65);
 
-  --color-white: #231916;
-  --color-stone-50: #2B1F1B;
-  --color-stone-100: #362722;
-  --color-stone-200: #46322B;
-  --color-stone-300: #5E433A;
-  --color-stone-400: #A3897E;
-  --color-stone-500: #C2A99E;
-  --color-stone-600: #DBC8C0;
-  --color-stone-700: #ECE0DA;
-  --color-stone-800: #F5EDE9;
-  --color-stone-900: #FCF8F5;
+  --color-white: #23191A;
+  --color-stone-50: #2B1F20;
+  --color-stone-100: #362729;
+  --color-stone-200: #463234;
+  --color-stone-300: #5E4346;
+  --color-stone-400: #A38988;
+  --color-stone-500: #C2A9A7;
+  --color-stone-600: #DBC8C6;
+  --color-stone-700: #ECE0DE;
+  --color-stone-800: #F5EDEB;
+  --color-stone-900: #FCF8F7;
   --color-stone-950: #FFFFFF;
 
   --color-amber-50: #331F19;
@@ -551,12 +571,12 @@
 }
 
 /* ============================================================================
-   6. MIDNIGHT LUXURY (Deep Navy, Charcoal, Muted Gold)
+   6. MIDNIGHT LUXURY (Deep Navy, Charcoal, Champagne Gold, Emerald)
    ============================================================================ */
 :root[data-theme='midnight_luxury'] {
   color-scheme: light;
   --hy-bg: #F3F5F8;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(29, 44, 77, 0.07), transparent 44%), radial-gradient(circle at 12% 85%, rgba(166, 124, 46, 0.08), transparent 42%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(29, 44, 77, 0.08), transparent 44%), radial-gradient(circle at 12% 85%, rgba(166, 124, 46, 0.09), transparent 42%);
   --hy-surface: #FFFFFF;
   --hy-surface-elevated: #FFFFFF;
   --hy-surface-muted: #E8ECF3;
@@ -574,8 +594,10 @@
   --hy-primary-contrast: #FFFFFF;
   --hy-secondary: #A67C2E;
   --hy-secondary-soft: #FAF2DF;
+  --hy-accent: #0F766E;
+  --hy-accent-soft: #E5F4F2;
   --hy-hero-from: #0B1222;
-  --hy-hero-to: #1E2E52;
+  --hy-hero-to: #243763;
   --hy-shadow: 0 1px 2px rgba(19, 26, 41, 0.05), 0 8px 24px -12px rgba(19, 26, 41, 0.11);
   --hy-shadow-lg: 0 18px 40px -16px rgba(19, 26, 41, 0.18);
 
@@ -608,7 +630,7 @@
 :root[data-theme='midnight_luxury'].dark {
   color-scheme: dark;
   --hy-bg: #0B101B;
-  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(214, 174, 90, 0.09), transparent 44%), radial-gradient(circle at 12% 85%, rgba(59, 82, 132, 0.12), transparent 45%);
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(214, 174, 90, 0.1), transparent 44%), radial-gradient(circle at 12% 85%, rgba(52, 211, 153, 0.07), transparent 45%);
   --hy-surface: #121929;
   --hy-surface-elevated: #182135;
   --hy-surface-muted: #1E2940;
@@ -626,8 +648,10 @@
   --hy-primary-contrast: #101520;
   --hy-secondary: #7C96CC;
   --hy-secondary-soft: rgba(124, 150, 204, 0.15);
+  --hy-accent: #34D399;
+  --hy-accent-soft: rgba(52, 211, 153, 0.14);
   --hy-hero-from: #070B14;
-  --hy-hero-to: #16223D;
+  --hy-hero-to: #1C2C4F;
   --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.42), 0 12px 28px -12px rgba(0, 0, 0, 0.58);
   --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.72);
 
@@ -658,6 +682,339 @@
 }
 
 /* ============================================================================
+   7. ROYAL COBALT (Imperial Sapphire, Copper Gold, Arctic Turquoise)
+   ============================================================================ */
+:root[data-theme='royal_cobalt'] {
+  color-scheme: light;
+  --hy-bg: #F2F5FB;
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(30, 64, 175, 0.08), transparent 44%), radial-gradient(circle at 12% 85%, rgba(180, 105, 36, 0.08), transparent 42%);
+  --hy-surface: #FFFFFF;
+  --hy-surface-elevated: #FFFFFF;
+  --hy-surface-muted: #E6ECF8;
+  --hy-sidebar-bg: #F7F9FE;
+  --hy-header-bg: rgba(247, 249, 254, 0.88);
+  --hy-border: #D0DAEE;
+  --hy-border-strong: #AEBFDF;
+  --hy-text: #111A30;
+  --hy-text-muted: #425070;
+  --hy-text-subtle: #5C6B8D;
+  --hy-primary: #1E40AF;
+  --hy-primary-hover: #173390;
+  --hy-primary-soft: #E8EEFC;
+  --hy-primary-soft-border: #BFCEF5;
+  --hy-primary-contrast: #FFFFFF;
+  --hy-secondary: #B46924;
+  --hy-secondary-soft: #FBF1E3;
+  --hy-accent: #0F766E;
+  --hy-accent-soft: #E5F5F3;
+  --hy-hero-from: #0F1C47;
+  --hy-hero-to: #23459E;
+  --hy-shadow: 0 1px 2px rgba(17, 26, 48, 0.05), 0 8px 24px -12px rgba(17, 26, 48, 0.11);
+  --hy-shadow-lg: 0 18px 40px -16px rgba(17, 26, 48, 0.16);
+
+  --color-white: #FFFFFF;
+  --color-stone-50: #EDF2FA;
+  --color-stone-100: #E3EAF7;
+  --color-stone-200: #D0DAEE;
+  --color-stone-300: #AEBFDF;
+  --color-stone-400: #6B7B9E;
+  --color-stone-500: #4F5E80;
+  --color-stone-600: #3B4866;
+  --color-stone-700: #28334D;
+  --color-stone-800: #182136;
+  --color-stone-900: #0F1626;
+  --color-stone-950: #060A14;
+
+  --color-amber-50: #EBF0FC;
+  --color-amber-100: #D7E2FA;
+  --color-amber-200: #B4C8F4;
+  --color-amber-300: #86A7EC;
+  --color-amber-400: #5581E0;
+  --color-amber-500: #2E5BC7;
+  --color-amber-600: #1E40AF;
+  --color-amber-700: #193694;
+  --color-amber-800: #152D7A;
+  --color-amber-900: #102361;
+  --color-amber-950: #081338;
+}
+
+:root[data-theme='royal_cobalt'].dark {
+  color-scheme: dark;
+  --hy-bg: #091024;
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(96, 165, 250, 0.11), transparent 44%), radial-gradient(circle at 12% 85%, rgba(229, 168, 82, 0.09), transparent 42%);
+  --hy-surface: #101A36;
+  --hy-surface-elevated: #162348;
+  --hy-surface-muted: #1D2D57;
+  --hy-sidebar-bg: #0C142B;
+  --hy-header-bg: rgba(12, 20, 43, 0.88);
+  --hy-border: #24345E;
+  --hy-border-strong: #354C87;
+  --hy-text: #EEF3FC;
+  --hy-text-muted: #B0C0DF;
+  --hy-text-subtle: #8FA2C7;
+  --hy-primary: #60A5FA;
+  --hy-primary-hover: #7DB6FB;
+  --hy-primary-soft: rgba(96, 165, 250, 0.16);
+  --hy-primary-soft-border: rgba(96, 165, 250, 0.34);
+  --hy-primary-contrast: #071126;
+  --hy-secondary: #E5A852;
+  --hy-secondary-soft: rgba(229, 168, 82, 0.16);
+  --hy-accent: #2DD4BF;
+  --hy-accent-soft: rgba(45, 212, 191, 0.14);
+  --hy-hero-from: #060C1C;
+  --hy-hero-to: #1B3375;
+  --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.42), 0 12px 28px -12px rgba(0, 0, 0, 0.58);
+  --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.72);
+
+  --color-white: #101A36;
+  --color-stone-50: #152142;
+  --color-stone-100: #1B2950;
+  --color-stone-200: #24345E;
+  --color-stone-300: #334880;
+  --color-stone-400: #7F93BA;
+  --color-stone-500: #9DB0D4;
+  --color-stone-600: #C0CEE8;
+  --color-stone-700: #DCE5F5;
+  --color-stone-800: #EBF0FA;
+  --color-stone-900: #F5F8FD;
+  --color-stone-950: #FFFFFF;
+
+  --color-amber-50: #14223F;
+  --color-amber-100: #1B2E54;
+  --color-amber-200: #29457A;
+  --color-amber-300: #3E6AB5;
+  --color-amber-400: #60A5FA;
+  --color-amber-500: #4B8EE6;
+  --color-amber-600: #3570C4;
+  --color-amber-700: #27569E;
+  --color-amber-800: #1E4480;
+  --color-amber-900: #93C5FD;
+  --color-amber-950: #DBEAFE;
+}
+
+/* ============================================================================
+   8. FOREST SAGE (Royal Emerald, Amber Gold, Jade Teal)
+   ============================================================================ */
+:root[data-theme='forest_sage'] {
+  color-scheme: light;
+  --hy-bg: #F2F7F4;
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(20, 83, 60, 0.08), transparent 44%), radial-gradient(circle at 12% 85%, rgba(183, 121, 31, 0.09), transparent 42%);
+  --hy-surface: #FFFFFF;
+  --hy-surface-elevated: #FFFFFF;
+  --hy-surface-muted: #E4EFE9;
+  --hy-sidebar-bg: #F7FBF9;
+  --hy-header-bg: rgba(247, 251, 249, 0.88);
+  --hy-border: #CCE0D5;
+  --hy-border-strong: #A3C6B3;
+  --hy-text: #11221B;
+  --hy-text-muted: #3F5A4F;
+  --hy-text-subtle: #577367;
+  --hy-primary: #14533C;
+  --hy-primary-hover: #0F402E;
+  --hy-primary-soft: #E3F3EB;
+  --hy-primary-soft-border: #B3DBC7;
+  --hy-primary-contrast: #FFFFFF;
+  --hy-secondary: #B7791F;
+  --hy-secondary-soft: #FCF3E0;
+  --hy-accent: #0F766E;
+  --hy-accent-soft: #E3F5F3;
+  --hy-hero-from: #0B2B1F;
+  --hy-hero-to: #1E6147;
+  --hy-shadow: 0 1px 2px rgba(17, 34, 27, 0.05), 0 8px 24px -12px rgba(17, 34, 27, 0.11);
+  --hy-shadow-lg: 0 18px 40px -16px rgba(17, 34, 27, 0.16);
+
+  --color-white: #FFFFFF;
+  --color-stone-50: #ECF4EF;
+  --color-stone-100: #E1EDE7;
+  --color-stone-200: #CCE0D5;
+  --color-stone-300: #A3C6B3;
+  --color-stone-400: #668577;
+  --color-stone-500: #4A6659;
+  --color-stone-600: #364E43;
+  --color-stone-700: #24382F;
+  --color-stone-800: #16261F;
+  --color-stone-900: #0D1914;
+  --color-stone-950: #050D09;
+
+  --color-amber-50: #E6F5EE;
+  --color-amber-100: #CBEAD9;
+  --color-amber-200: #9BD6B8;
+  --color-amber-300: #62BA90;
+  --color-amber-400: #339C6D;
+  --color-amber-500: #1E7B53;
+  --color-amber-600: #14533C;
+  --color-amber-700: #104532;
+  --color-amber-800: #0D3828;
+  --color-amber-900: #0A2B1F;
+  --color-amber-950: #051A12;
+}
+
+:root[data-theme='forest_sage'].dark {
+  color-scheme: dark;
+  --hy-bg: #0A1510;
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(74, 222, 154, 0.11), transparent 44%), radial-gradient(circle at 12% 85%, rgba(232, 179, 73, 0.09), transparent 42%);
+  --hy-surface: #112119;
+  --hy-surface-elevated: #172D22;
+  --hy-surface-muted: #1E382B;
+  --hy-sidebar-bg: #0D1A14;
+  --hy-header-bg: rgba(13, 26, 20, 0.88);
+  --hy-border: #233D30;
+  --hy-border-strong: #345947;
+  --hy-text: #EDF7F2;
+  --hy-text-muted: #ABC7B8;
+  --hy-text-subtle: #8CA99A;
+  --hy-primary: #4ADE9A;
+  --hy-primary-hover: #6AE6AC;
+  --hy-primary-soft: rgba(74, 222, 154, 0.16);
+  --hy-primary-soft-border: rgba(74, 222, 154, 0.34);
+  --hy-primary-contrast: #061A10;
+  --hy-secondary: #E8B349;
+  --hy-secondary-soft: rgba(232, 179, 73, 0.16);
+  --hy-accent: #5EEAD4;
+  --hy-accent-soft: rgba(94, 234, 212, 0.14);
+  --hy-hero-from: #06100C;
+  --hy-hero-to: #174230;
+  --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.42), 0 12px 28px -12px rgba(0, 0, 0, 0.58);
+  --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.72);
+
+  --color-white: #112119;
+  --color-stone-50: #162920;
+  --color-stone-100: #1C3328;
+  --color-stone-200: #254033;
+  --color-stone-300: #345947;
+  --color-stone-400: #7B998A;
+  --color-stone-500: #99B5A7;
+  --color-stone-600: #BCD1C7;
+  --color-stone-700: #D8E8E0;
+  --color-stone-800: #E8F2ED;
+  --color-stone-900: #F4FAF7;
+  --color-stone-950: #FFFFFF;
+
+  --color-amber-50: #12291E;
+  --color-amber-100: #193A2A;
+  --color-amber-200: #25563F;
+  --color-amber-300: #358760;
+  --color-amber-400: #4ADE9A;
+  --color-amber-500: #34BD7E;
+  --color-amber-600: #249461;
+  --color-amber-700: #1B734B;
+  --color-amber-800: #14593A;
+  --color-amber-900: #86EFAC;
+  --color-amber-950: #D1FAE5;
+}
+
+/* ============================================================================
+   9. ROSE VELVET (Velvet Crimson Rose, Champagne Gold, Iris Violet)
+   ============================================================================ */
+:root[data-theme='rose_velvet'] {
+  color-scheme: light;
+  --hy-bg: #FAF3F6;
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(140, 45, 78, 0.08), transparent 44%), radial-gradient(circle at 12% 85%, rgba(179, 126, 36, 0.08), transparent 42%);
+  --hy-surface: #FFFFFF;
+  --hy-surface-elevated: #FFFFFF;
+  --hy-surface-muted: #F2E5EB;
+  --hy-sidebar-bg: #FDF8FA;
+  --hy-header-bg: rgba(253, 248, 250, 0.88);
+  --hy-border: #E5CED8;
+  --hy-border-strong: #CCABB9;
+  --hy-text: #29131C;
+  --hy-text-muted: #61414F;
+  --hy-text-subtle: #7C5B69;
+  --hy-primary: #8C2D4E;
+  --hy-primary-hover: #72213D;
+  --hy-primary-soft: #FBEBF1;
+  --hy-primary-soft-border: #EEC1D1;
+  --hy-primary-contrast: #FFFFFF;
+  --hy-secondary: #B37E24;
+  --hy-secondary-soft: #FAF1DF;
+  --hy-accent: #6E4C9E;
+  --hy-accent-soft: #F1EAFA;
+  --hy-hero-from: #3B1121;
+  --hy-hero-to: #782644;
+  --hy-shadow: 0 1px 2px rgba(41, 19, 28, 0.05), 0 8px 24px -12px rgba(41, 19, 28, 0.11);
+  --hy-shadow-lg: 0 18px 40px -16px rgba(41, 19, 28, 0.16);
+
+  --color-white: #FFFFFF;
+  --color-stone-50: #F7EDF2;
+  --color-stone-100: #EFE2E8;
+  --color-stone-200: #E5CED8;
+  --color-stone-300: #CCABB9;
+  --color-stone-400: #8E6E7C;
+  --color-stone-500: #6E505D;
+  --color-stone-600: #523944;
+  --color-stone-700: #3D2731;
+  --color-stone-800: #291820;
+  --color-stone-900: #1C0F15;
+  --color-stone-950: #0F060A;
+
+  --color-amber-50: #FCEFF4;
+  --color-amber-100: #F9DCE7;
+  --color-amber-200: #F0B6CB;
+  --color-amber-300: #DF86A6;
+  --color-amber-400: #C45880;
+  --color-amber-500: #A53A61;
+  --color-amber-600: #8C2D4E;
+  --color-amber-700: #752340;
+  --color-amber-800: #611C34;
+  --color-amber-900: #4C1528;
+  --color-amber-950: #2B0A16;
+}
+
+:root[data-theme='rose_velvet'].dark {
+  color-scheme: dark;
+  --hy-bg: #160B12;
+  --hy-bg-accent: radial-gradient(circle at 86% 10%, rgba(240, 130, 167, 0.12), transparent 44%), radial-gradient(circle at 12% 85%, rgba(229, 186, 99, 0.09), transparent 42%);
+  --hy-surface: #21111B;
+  --hy-surface-elevated: #2A1622;
+  --hy-surface-muted: #341B2B;
+  --hy-sidebar-bg: #1A0E16;
+  --hy-header-bg: rgba(26, 14, 22, 0.88);
+  --hy-border: #3F2133;
+  --hy-border-strong: #572F47;
+  --hy-text: #FAF0F4;
+  --hy-text-muted: #D2B4C2;
+  --hy-text-subtle: #B092A0;
+  --hy-primary: #F082A7;
+  --hy-primary-hover: #F599B8;
+  --hy-primary-soft: rgba(240, 130, 167, 0.16);
+  --hy-primary-soft-border: rgba(240, 130, 167, 0.34);
+  --hy-primary-contrast: #210912;
+  --hy-secondary: #E5BA63;
+  --hy-secondary-soft: rgba(229, 186, 99, 0.16);
+  --hy-accent: #B997F2;
+  --hy-accent-soft: rgba(185, 151, 242, 0.15);
+  --hy-hero-from: #12070E;
+  --hy-hero-to: #4F1B30;
+  --hy-shadow: 0 2px 6px rgba(0, 0, 0, 0.42), 0 12px 28px -12px rgba(0, 0, 0, 0.58);
+  --hy-shadow-lg: 0 20px 44px -16px rgba(0, 0, 0, 0.72);
+
+  --color-white: #21111B;
+  --color-stone-50: #291522;
+  --color-stone-100: #331B2A;
+  --color-stone-200: #422337;
+  --color-stone-300: #59314A;
+  --color-stone-400: #A37F92;
+  --color-stone-500: #C09EAE;
+  --color-stone-600: #DAC2CE;
+  --color-stone-700: #ECE0E6;
+  --color-stone-800: #F5EDF1;
+  --color-stone-900: #FCF8FA;
+  --color-stone-950: #FFFFFF;
+
+  --color-amber-50: #2E1621;
+  --color-amber-100: #401F2E;
+  --color-amber-200: #5E2D43;
+  --color-amber-300: #99496B;
+  --color-amber-400: #F082A7;
+  --color-amber-500: #DB6990;
+  --color-amber-600: #BA4E73;
+  --color-amber-700: #993C5C;
+  --color-amber-800: #7A2D48;
+  --color-amber-900: #F9A8C4;
+  --color-amber-950: #FCE7EF;
+}
+
+/* ============================================================================
    Global Dark Mode Semantic Status Palette (Prevents harsh light status boxes)
    ============================================================================ */
 :root.dark {
@@ -665,6 +1022,9 @@
   --color-emerald-100: #133A2B;
   --color-emerald-200: #1D5540;
   --color-emerald-300: #2B7A5C;
+  --color-emerald-400: #34D399;
+  --color-emerald-500: #10B981;
+  --color-emerald-600: #34D399;
   --color-emerald-700: #34D399;
   --color-emerald-800: #6EE7B7;
   --color-emerald-900: #A7F3D0;
@@ -674,21 +1034,29 @@
   --color-rose-100: #401A21;
   --color-rose-200: #632530;
   --color-rose-300: #8C3544;
+  --color-rose-400: #FB7185;
+  --color-rose-500: #F43F5E;
   --color-rose-600: #FB7185;
   --color-rose-700: #FDA4AF;
   --color-rose-800: #FECDD3;
   --color-rose-900: #FFE4E6;
+  --color-rose-950: #FFF1F2;
 
   --color-sky-50: #0E2233;
   --color-sky-100: #15324B;
   --color-sky-200: #1F476B;
+  --color-sky-300: #2B6294;
+  --color-sky-600: #38BDF8;
   --color-sky-700: #38BDF8;
   --color-sky-800: #7DD3FC;
   --color-sky-900: #BAE6FD;
+  --color-sky-950: #E0F2FE;
 
   --color-green-50: #0D291B;
   --color-green-100: #133A26;
   --color-green-200: #1D5438;
+  --color-green-300: #2A7850;
+  --color-green-600: #4ADE80;
   --color-green-700: #4ADE80;
   --color-green-800: #86EFAC;
   --color-green-900: #BBF7D0;
@@ -696,6 +1064,8 @@
   --color-blue-50: #11213B;
   --color-blue-100: #172E52;
   --color-blue-200: #224378;
+  --color-blue-300: #315FA8;
+  --color-blue-600: #60A5FA;
   --color-blue-700: #60A5FA;
   --color-blue-800: #93C5FD;
   --color-blue-900: #BFDBFE;
@@ -703,24 +1073,75 @@
   --color-indigo-50: #191B3A;
   --color-indigo-100: #222652;
   --color-indigo-200: #333878;
+  --color-indigo-300: #4B52AD;
+  --color-indigo-600: #818CF8;
   --color-indigo-700: #818CF8;
   --color-indigo-800: #A5B4FC;
+  --color-indigo-900: #C7D2FE;
 
   --color-purple-50: #231636;
   --color-purple-100: #311E4C;
   --color-purple-200: #4A2D73;
+  --color-purple-300: #6B43A3;
+  --color-purple-600: #C084FC;
   --color-purple-700: #C084FC;
   --color-purple-800: #D8B4FE;
+  --color-purple-900: #E9D5FF;
+
+  --color-teal-50: #0D2926;
+  --color-teal-100: #133B36;
+  --color-teal-200: #1D5850;
+  --color-teal-600: #2DD4BF;
+  --color-teal-700: #5EEAD4;
+  --color-teal-800: #99F6E4;
 
   --color-orange-50: #2E1A0E;
   --color-orange-100: #422513;
   --color-orange-200: #66381D;
+  --color-orange-300: #94522B;
   --color-orange-600: #FB923C;
   --color-orange-700: #FDBA74;
+  --color-orange-800: #FED7AA;
+
+  --color-yellow-50: #29220C;
+  --color-yellow-100: #3D3311;
+  --color-yellow-200: #5E4E1B;
+  --color-yellow-300: #8A7328;
+  --color-yellow-600: #FACC15;
+  --color-yellow-700: #FDE047;
+  --color-yellow-800: #FEF08A;
 
   --color-red-50: #2D1416;
+  --color-red-100: #421B1E;
   --color-red-200: #5E2327;
-  --color-red-700: #F87171;
+  --color-red-300: #873238;
+  --color-red-500: #F87171;
+  --color-red-600: #F87171;
+  --color-red-700: #FCA5A5;
+  --color-red-800: #FECACA;
+  --color-red-900: #FEE2E2;
+
+  --color-slate-50: var(--color-stone-50);
+  --color-slate-100: var(--color-stone-100);
+  --color-slate-200: var(--color-stone-200);
+  --color-slate-300: var(--color-stone-300);
+  --color-slate-400: var(--color-stone-400);
+  --color-slate-500: var(--color-stone-500);
+  --color-slate-600: var(--color-stone-600);
+  --color-slate-700: var(--color-stone-700);
+  --color-slate-800: var(--color-stone-800);
+  --color-slate-900: var(--color-stone-900);
+
+  --color-gray-50: var(--color-stone-50);
+  --color-gray-100: var(--color-stone-100);
+  --color-gray-200: var(--color-stone-200);
+  --color-gray-300: var(--color-stone-300);
+  --color-gray-400: var(--color-stone-400);
+  --color-gray-500: var(--color-stone-500);
+  --color-gray-600: var(--color-stone-600);
+  --color-gray-700: var(--color-stone-700);
+  --color-gray-800: var(--color-stone-800);
+  --color-gray-900: var(--color-stone-900);
 }
 
 /* ============================================================================
@@ -772,6 +1193,50 @@ body {
   color: var(--hy-primary);
   border: 1px solid var(--hy-primary-soft-border);
   transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+/* Explicit high-contrast semantic CTA buttons (immune to --color-white remapping in dark mode) */
+.hy-btn-danger {
+  background-color: #be123c;
+  color: #ffffff;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+.hy-btn-danger:hover:not(:disabled) {
+  background-color: #9f1239;
+}
+
+.hy-btn-success {
+  background-color: #047857;
+  color: #ffffff;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+.hy-btn-success:hover:not(:disabled) {
+  background-color: #065f46;
+}
+
+.hy-btn-info {
+  background-color: #0369a1;
+  color: #ffffff;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+.hy-btn-info:hover:not(:disabled) {
+  background-color: #075985;
+}
+
+.hy-btn-warning {
+  background-color: #b45309;
+  color: #ffffff;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+.hy-btn-warning:hover:not(:disabled) {
+  background-color: #92400e;
+}
+
+.hy-toast {
+  background-color: var(--hy-surface-elevated);
+  color: var(--hy-text);
+  border: 1px solid var(--hy-border-strong);
+  box-shadow: var(--hy-shadow-lg);
 }
 
 .hy-input {

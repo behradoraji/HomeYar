@@ -21,6 +21,7 @@ import {
   ShoppingCart,
   Settings,
   BellRing,
+  UserCog,
 } from 'lucide-react';
 import homeyarLogo from '../../assets/images/homeyar_logo.png';
 import { useClickOutside } from '../../hooks/useClickOutside';
@@ -72,6 +73,7 @@ interface HeaderProps {
   onChangeLanguage?: (lang: AppLanguage) => void;
   onLogout?: () => void;
   onOpenInviteMembers?: () => void;
+  onOpenEditAccount?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -97,6 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
   onChangeLanguage,
   onLogout,
   onOpenInviteMembers,
+  onOpenEditAccount,
 }) => {
   const [openMenu, setOpenMenu] = useState<'home' | 'notif' | 'profile' | null>(null);
   const [notifBoxTab, setNotifBoxTab] = useState<'inbox' | 'sent'>('inbox');
@@ -429,7 +432,7 @@ export const Header: React.FC<HeaderProps> = ({
                         href={typeof window !== 'undefined' ? window.location.href : '/'}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-900 text-white text-[10px] font-bold hover:bg-amber-800 transition-colors"
+                        className="hy-btn-warning inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors"
                       >
                         <ExternalLink className="w-3 h-3" />
                         <span>{isEn ? 'Open in Standalone Tab' : 'باز کردن در تب مستقل'}</span>
@@ -796,13 +799,28 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 )}
 
+                {onOpenEditAccount && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenEditAccount();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl font-semibold cursor-pointer hover:bg-[var(--hy-surface-muted)] transition-colors"
+                    style={{ color: 'var(--hy-text)' }}
+                  >
+                    <UserCog className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
+                    <span>{isEn ? 'Edit user account' : 'ویرایش حساب کاربری'}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
                     setOpenMenu(null);
                     onNavigate('settings');
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl font-semibold cursor-pointer hover:bg-stone-100/70 transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl font-semibold cursor-pointer hover:bg-[var(--hy-surface-muted)] transition-colors"
                   style={{ color: 'var(--hy-text)' }}
                 >
                   <Settings className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
@@ -816,7 +834,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setOpenMenu(null);
                       onOpenEditHome(currentHome);
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl font-semibold cursor-pointer hover:bg-stone-100/70 transition-colors"
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl font-semibold cursor-pointer hover:bg-[var(--hy-surface-muted)] transition-colors"
                     style={{ color: 'var(--hy-text)' }}
                   >
                     <Edit2 className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
@@ -845,7 +863,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setOpenMenu(null);
                       onLogout();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-rose-700 hover:bg-rose-50 font-semibold cursor-pointer border-t pt-2"
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-rose-600 hover:bg-rose-500/12 font-semibold cursor-pointer border-t pt-2 transition-colors"
                     style={{ borderColor: 'var(--hy-border)' }}
                   >
                     <LogOut className="w-3.5 h-3.5" />

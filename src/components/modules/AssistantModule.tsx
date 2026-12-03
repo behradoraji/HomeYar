@@ -16,13 +16,15 @@ import {
   VehicleServiceLog,
   DocumentItem,
   ReminderItem,
+  RecurringTemplate,
   AssistantChatMessage,
+  AssistantPendingAction,
   NavigationModule,
   AssistantAction,
 } from '../../types';
 import { REMINDER_TYPE_TO_MODULE } from '../../services/storageService';
 import { buildComprehensiveNextMonthForecast } from '../../utils/expenseForecast';
-import { getDaysUntilPersianDate, getTodayPersian } from '../../utils/persianDate';
+import { getDaysUntilPersianDate, getTodayPersian, PERSIAN_MONTHS } from '../../utils/persianDate';
 import { toPersianDigits, formatCurrency } from '../../utils/formatters';
 import {
   Sparkles,
@@ -57,6 +59,10 @@ import {
   FileAudio,
   Square,
   ExternalLink,
+  Repeat,
+  Sliders,
+  CalendarPlus,
+  Loader2,
 } from 'lucide-react';
 import { isEmbeddedIframe } from '../../services/storageService';
 
@@ -76,6 +82,7 @@ interface AssistantModuleProps {
   vehicleLogs?: VehicleServiceLog[];
   documents?: DocumentItem[];
   reminders?: ReminderItem[];
+  recurringTemplates?: RecurringTemplate[];
   familyMembers: FamilyMember[];
   currentMemberId?: string;
   currentUserName?: string;
@@ -88,6 +95,13 @@ interface AssistantModuleProps {
   ) => void;
   onAddTransaction?: (trx: Omit<FinancialTransaction, 'id'>) => void;
   onAddMaintenanceIssue?: (issue: Omit<MaintenanceIssue, 'id'>) => void;
+  onUpdateBudget?: (budget: MonthlyBudget) => void;
+  onAddRecurringTemplate?: (tpl: Omit<RecurringTemplate, 'id' | 'createdAt'>) => void;
+  onAddCalendarNote?: (note: {
+    date: string;
+    eventTitle?: string;
+    note: string;
+  }) => void;
   onNavigate?: (module: NavigationModule) => void;
 }
 
@@ -109,10 +123,11 @@ const CATEGORY_PROMPT_GROUPS = [
     ],
   },
   {
-    groupTitle: 'دستورهای ثبت سریع (متنی یا صوتی)',
+    groupTitle: 'دستورهای ثبت سریع (مالی، تقویم و خرید)',
     items: [
       'به لیست خرید اضافه کن ۲ کیلو سیب‌زمینی و ۱ لیتر شیر',
-      'بر اساس کمبودهای انبارک و لیست خرید فعلی چه اقلامی را اول تهیه کنیم؟',
+      'بودجه ماه جاری را ۴۰ میلیون تومان تنظیم کن و هزینه ۵۰۰ هزار تومان بنزین ثبت کن',
+      'یادداشت تقویم برای فردا بگذار: تماس با سرویس‌کار پکیج',
     ],
   },
 ];
@@ -135,7 +150,7 @@ const renderInlineBold = (text: string, isUser: boolean) => {
       return (
         <strong
           key={idx}
-          className={isUser ? 'font-bold text-white' : 'font-bold text-[var(--hy-text)]'}
+          className={isUser ? 'font-bold text-[var(--hy-primary-contrast)]' : 'font-bold text-[var(--hy-text)]'}
         >
           {part.slice(2, -2)}
         </strong>
@@ -194,7 +209,7 @@ const renderRichMessageText = (text: string, isUser: boolean) => {
               <span
                 className={`w-5 h-5 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5 ${
                   isUser
-                    ? 'bg-black/20 text-white'
+                    ? 'bg-black/15 text-[var(--hy-primary-contrast)]'
                     : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text)] border border-[var(--hy-border)]'
                 }`}
               >
@@ -227,6 +242,7 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
   vehicleLogs = [],
   documents = [],
   reminders = [],
+  recurringTemplates = [],
   familyMembers,
   currentMemberId,
   currentUserName,
@@ -236,6 +252,9 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
   onAddReminder,
   onAddTransaction,
   onAddMaintenanceIssue,
+  onUpdateBudget,
+  onAddRecurringTemplate,
+  onAddCalendarNote,
   onNavigate,
 }) => {
   const storageKey = `homeyar_assistant_chat_${currentHome.id}`;
@@ -492,6 +511,24 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
   const [micBlockedInIframe, setMicBlockedInIframe] = useState<boolean>(false);
   const [autoSpeakResponses, setAutoSpeakResponses] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [loadingTtsMsgId, setLoadingTtsMsgId] = useState<string | null>(null);
+  const [ttsVoice, setTtsVoice] = useState<'Kore' | 'Zephyr' | 'Puck' | 'Charon'>(() => {
+    try {
+      const saved = localStorage.getItem('homeyar_assistant_tts_voice');
+      if (saved === 'Kore' || saved === 'Zephyr' || saved === 'Puck' || saved === 'Charon') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'Kore';
+  });
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsCacheRef = useRef<Map<string, string>>(new Map());
+  const ttsRequestSeqRef = useRef<number>(0);
+  const [selectedPendingByMsg, setSelectedPendingByMsg] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
 
   const speechRecognitionCtor =
     typeof window !== 'undefined'
@@ -504,7 +541,8 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof MediaRecorder !== 'undefined';
   const speechSupported = Boolean(speechRecognitionCtor || mediaRecorderSupported);
-  const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const browserTtsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const ttsSupported = true;
 
   const cleanupRecordingHandles = () => {
     if (recordingTimerRef.current) {
@@ -527,6 +565,7 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
 
   useEffect(() => {
     return () => {
+      ttsRequestSeqRef.current += 1;
       cleanupRecordingHandles();
       try {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -535,40 +574,168 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
       } catch {
         // Ignore
       }
+      if (ttsAudioRef.current) {
+        try {
+          ttsAudioRef.current.pause();
+          ttsAudioRef.current.src = '';
+        } catch {
+          // Ignore
+        }
+        ttsAudioRef.current = null;
+      }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
     };
   }, []);
 
-  const stopSpeaking = () => {
-    if (ttsSupported) {
-      window.speechSynthesis.cancel();
+  const handleChangeTtsVoice = (nextVoice: 'Kore' | 'Zephyr' | 'Puck' | 'Charon') => {
+    setTtsVoice(nextVoice);
+    try {
+      localStorage.setItem('homeyar_assistant_tts_voice', nextVoice);
+    } catch {
+      // Ignore
     }
+  };
+
+  const stopSpeaking = () => {
+    ttsRequestSeqRef.current += 1;
+    if (ttsAudioRef.current) {
+      try {
+        ttsAudioRef.current.onended = null;
+        ttsAudioRef.current.onerror = null;
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.currentTime = 0;
+        ttsAudioRef.current.src = '';
+      } catch {
+        // Ignore cleanup errors
+      }
+      ttsAudioRef.current = null;
+    }
+    if (browserTtsSupported) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+    setLoadingTtsMsgId(null);
     setSpeakingMsgId(null);
   };
 
-  const speakMessage = (msgId: string, rawText: string) => {
-    if (!ttsSupported) return;
-    if (speakingMsgId === msgId) {
+  const playAudioDataUri = (msgId: string, dataUri: string, seqId: number): Promise<void> => {
+    return new Promise((resolve, reject) => {
+      if (ttsRequestSeqRef.current !== seqId) {
+        resolve();
+        return;
+      }
+      const audio = new Audio(dataUri);
+      ttsAudioRef.current = audio;
+      setSpeakingMsgId(msgId);
+      audio.onended = () => {
+        if (ttsAudioRef.current === audio) {
+          ttsAudioRef.current = null;
+        }
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        resolve();
+      };
+      audio.onerror = () => {
+        if (ttsAudioRef.current === audio) {
+          ttsAudioRef.current = null;
+        }
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        reject(new Error('Audio element failed to play'));
+      };
+      audio.play().catch((err) => {
+        if (ttsAudioRef.current === audio) {
+          ttsAudioRef.current = null;
+        }
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        reject(err);
+      });
+    });
+  };
+
+  const speakWithBrowserFallback = (msgId: string, cleanedText: string) => {
+    if (!browserTtsSupported || !cleanedText) {
+      setSpeakingMsgId(null);
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(cleanedText);
+      utterance.lang = 'fa-IR';
+      utterance.rate = 1;
+      utterance.onend = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+      utterance.onerror = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+      setSpeakingMsgId(msgId);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setSpeakingMsgId(null);
+    }
+  };
+
+  const speakMessage = async (msgId: string, rawText: string) => {
+    if (speakingMsgId === msgId || loadingTtsMsgId === msgId) {
       stopSpeaking();
       return;
     }
-    window.speechSynthesis.cancel();
+
+    stopSpeaking();
     const cleanedText = rawText
-      .replace(/\*\*/g, '')
-      .replace(/[•✓🔧🛒✅📊📦🛡️⚠️📷💡🎙️]/g, ' ')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\*\*|__|~~|`|#+/g, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/[•✓⚡🔧🛒✅📊📦🛡️⚠️📷💡🎙️🛠️🧊🧺💰]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleanedText) return;
 
-    const utterance = new SpeechSynthesisUtterance(cleanedText);
-    utterance.lang = 'fa-IR';
-    utterance.rate = 1;
-    utterance.onend = () => setSpeakingMsgId(null);
-    utterance.onerror = () => setSpeakingMsgId(null);
-    setSpeakingMsgId(msgId);
-    window.speechSynthesis.speak(utterance);
+    const seqId = ttsRequestSeqRef.current;
+    const cacheKey = `${ttsVoice}::${msgId}::${cleanedText.slice(0, 80)}`;
+    const cachedDataUri = ttsCacheRef.current.get(cacheKey);
+    if (cachedDataUri) {
+      try {
+        await playAudioDataUri(msgId, cachedDataUri, seqId);
+        return;
+      } catch {
+        ttsCacheRef.current.delete(cacheKey);
+      }
+    }
+
+    setLoadingTtsMsgId(msgId);
+    try {
+      const res = await fetch('/api/ai/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: cleanedText,
+          voiceName: ttsVoice,
+        }),
+      });
+      if (ttsRequestSeqRef.current !== seqId) return;
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.audioBase64) {
+          const mime = data.mimeType || 'audio/wav';
+          const dataUri = `data:${mime};base64,${data.audioBase64}`;
+          ttsCacheRef.current.set(cacheKey, dataUri);
+          setLoadingTtsMsgId((prev) => (prev === msgId ? null : prev));
+          await playAudioDataUri(msgId, dataUri, seqId);
+          return;
+        }
+      }
+      setLoadingTtsMsgId((prev) => (prev === msgId ? null : prev));
+      if (ttsRequestSeqRef.current === seqId) {
+        speakWithBrowserFallback(msgId, cleanedText);
+      }
+    } catch {
+      setLoadingTtsMsgId((prev) => (prev === msgId ? null : prev));
+      if (ttsRequestSeqRef.current === seqId) {
+        speakWithBrowserFallback(msgId, cleanedText);
+      }
+    }
   };
 
   const stopVoiceRecording = (mode: 'attach' | 'send' | 'cancel') => {
@@ -785,9 +952,12 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
     }
   };
 
-  const executeAssistantAction = (action?: AssistantAction): string | undefined => {
+  const executeAssistantAction = (
+    action?: AssistantAction | AssistantPendingAction
+  ): string | undefined => {
     if (!action) return undefined;
-    const todayStr = getTodayPersian().str;
+    const todayInfo = getTodayPersian();
+    const todayStr = todayInfo.str;
 
     if (
       action.type === 'create_shopping' &&
@@ -811,7 +981,9 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
           assignedMemberId: currentMemberId,
           assignedMemberName: currentUserName || familyMembers[0]?.name,
         });
-        addedTitles.push(`${item.title.trim()} (${toPersianDigits(item.quantity || 1)} ${item.unit || 'عدد'})`);
+        addedTitles.push(
+          `${item.title.trim()} (${toPersianDigits(item.quantity || 1)} ${item.unit || 'عدد'})`
+        );
       });
 
       if (addedTitles.length > 0) {
@@ -886,7 +1058,60 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
       return `💸 هزینه «${action.expense.title.trim()}» به مبلغ ${formatCurrency(amount)} در امور مالی ثبت شد.`;
     }
 
-    if (action.type === 'create_maintenance' && action.maintenance?.title?.trim() && onAddMaintenanceIssue) {
+    if (
+      action.type === 'set_budget' &&
+      action.budget &&
+      Number(action.budget.monthlyLimit) > 0 &&
+      onUpdateBudget
+    ) {
+      const safeLimit = Math.round(Number(action.budget.monthlyLimit));
+      const monthLabel =
+        action.budget.month?.trim() ||
+        budget?.month ||
+        `${PERSIAN_MONTHS[todayInfo.month - 1]} ${toPersianDigits(todayInfo.year)}`;
+      onUpdateBudget(
+        budget
+          ? { ...budget, totalAllocated: safeLimit, month: monthLabel }
+          : {
+              id: `bgt_${currentHome.id}_${Date.now()}`,
+              homeId: currentHome.id,
+              month: monthLabel,
+              totalAllocated: safeLimit,
+              spentAmount: 0,
+            }
+      );
+      return `🎚️ سقف بودجه (${monthLabel}) روی ${formatCurrency(safeLimit)} تنظیم شد.`;
+    }
+
+    if (action.type === 'create_recurring' && action.recurring?.title?.trim() && onAddRecurringTemplate) {
+      onAddRecurringTemplate({
+        homeId: currentHome.id,
+        kind: action.recurring.kind === 'bill' ? 'bill' : 'expense',
+        title: action.recurring.title.trim(),
+        category: action.recurring.category || (action.recurring.kind === 'bill' ? 'building_charge' : 'other'),
+        amount: Math.max(0, Math.round(Number(action.recurring.amount) || 0)),
+        dayOfMonth: Math.min(29, Math.max(1, Math.round(Number(action.recurring.dayOfMonth) || 1))),
+        provider: action.recurring.provider?.trim() || undefined,
+        isActive: true,
+        autoGenerate: true,
+      });
+      return `🔁 الگوی ماهانه «${action.recurring.title.trim()}» (${formatCurrency(Math.round(Number(action.recurring.amount) || 0))}) ایجاد شد.`;
+    }
+
+    if (action.type === 'create_calendar_note' && action.calendarNote?.note?.trim() && onAddCalendarNote) {
+      onAddCalendarNote({
+        date: action.calendarNote.date || todayStr,
+        eventTitle: action.calendarNote.eventTitle?.trim() || undefined,
+        note: action.calendarNote.note.trim(),
+      });
+      return `📅 یادداشت تقویم برای ${toPersianDigits(action.calendarNote.date || todayStr)} ثبت شد.`;
+    }
+
+    if (
+      action.type === 'create_maintenance' &&
+      action.maintenance?.title?.trim() &&
+      onAddMaintenanceIssue
+    ) {
       onAddMaintenanceIssue({
         homeId: currentHome.id,
         title: action.maintenance.title.trim(),
@@ -900,6 +1125,60 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
     }
 
     return undefined;
+  };
+
+  const describePendingAction = (pa: AssistantPendingAction): string => {
+    if (pa.label?.trim()) return pa.label.trim();
+    if (pa.type === 'set_budget' && pa.budget) {
+      return `تنظیم سقف بودجه ماهانه روی ${formatCurrency(pa.budget.monthlyLimit)}`;
+    }
+    if (pa.type === 'create_expense' && pa.expense) {
+      return `ثبت هزینه «${pa.expense.title}» (${formatCurrency(pa.expense.amount)})`;
+    }
+    if (pa.type === 'create_recurring' && pa.recurring) {
+      return `الگوی ماهانه «${pa.recurring.title}» (${formatCurrency(pa.recurring.amount)})`;
+    }
+    if (pa.type === 'create_calendar_note' && pa.calendarNote) {
+      return `یادداشت تقویم (${toPersianDigits(pa.calendarNote.date || getTodayPersian().str)}): ${pa.calendarNote.note}`;
+    }
+    if (pa.type === 'create_reminder' && pa.reminder) {
+      return `یادآور «${pa.reminder.title}» (${toPersianDigits(pa.reminder.dueDate || getTodayPersian().str)})`;
+    }
+    return 'عملیات پیشنهادی دستیار';
+  };
+
+  const handleConfirmPendingActions = (msgId: string) => {
+    const targetMsg = messages.find((m) => m.id === msgId);
+    if (!targetMsg?.pendingActions || targetMsg.pendingActions.length === 0) return;
+
+    const selMap = selectedPendingByMsg[msgId] || {};
+    const toExecute = targetMsg.pendingActions.filter((pa) => selMap[pa.id] !== false);
+    if (toExecute.length === 0) return;
+
+    const summaries = toExecute
+      .map((act) => executeAssistantAction(act))
+      .filter((s): s is string => Boolean(s));
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              pendingActionsConfirmed: true,
+              executedActionSummary:
+                summaries.length > 0
+                  ? summaries.join(' | ')
+                  : m.executedActionSummary || 'عملیات انتخاب‌شده ثبت گردید.',
+            }
+          : m
+      )
+    );
+  };
+
+  const handleDismissPendingActions = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, pendingActions: undefined } : m))
+    );
   };
 
   // Reload chat when switching home
@@ -949,10 +1228,34 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAttachedImage(reader.result);
+      if (typeof reader.result !== 'string') return;
+      const rawDataUrl = reader.result;
+      if (rawDataUrl.length <= 450_000) {
+        setAttachedImage(rawDataUrl);
         setActiveTab('chat');
+        return;
       }
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1400;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setAttachedImage(canvas.toDataURL('image/jpeg', 0.82));
+        } else {
+          setAttachedImage(rawDataUrl);
+        }
+        setActiveTab('chat');
+      };
+      img.onerror = () => {
+        setAttachedImage(rawDataUrl);
+        setActiveTab('chat');
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -1012,14 +1315,20 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
       stopVoiceRecording('cancel');
     }
 
+    const fetchController = new AbortController();
+    const fetchTimer = window.setTimeout(() => fetchController.abort(), 50000);
     try {
       const historyPayload = nextMessages
-        .slice(-9, -1)
-        .map((m) => ({ sender: m.sender, text: m.text }));
+        .slice(-7, -1)
+        .map((m) => ({
+          sender: m.sender,
+          text: m.text.length > 400 ? `${m.text.slice(0, 400)}…` : m.text,
+        }));
 
       const response = await fetch('/api/ai/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: fetchController.signal,
         body: JSON.stringify({
           prompt: text || undefined,
           imageDataUrl: imgToSend,
@@ -1030,13 +1339,13 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
             city: currentHome.city,
             homeType: currentHome.type,
             membersCount: familyMembers.length,
-            memberNames: familyMembers.map((m) => m.name),
-            members: familyMembers.map((m) => ({
+            memberNames: familyMembers.slice(0, 12).map((m) => m.name),
+            members: familyMembers.slice(0, 12).map((m) => ({
               id: m.id,
               name: m.name,
               relation: m.relation,
             })),
-            assets: assets.map((a) => ({
+            assets: assets.slice(0, 15).map((a) => ({
               name: a.name,
               brand: a.brand,
               model: a.model,
@@ -1044,16 +1353,23 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
               status: a.status,
               warrantyExpiryDate: a.warrantyExpiryDate,
             })),
-            expiringWarranties: diagnostics.expiringWarranties,
-            activeRepairs: diagnostics.activeRepairs,
-            dueSchedules: diagnostics.dueSchedules,
-            unpaidBills: diagnostics.unpaidBills,
-            lowStockItems: diagnostics.lowStockItems,
-            pendingShopping: diagnostics.pendingShopping,
-            openTasks: diagnostics.openTasks,
-            installments: diagnostics.activeInstallments,
-            vehicles: diagnostics.vehiclesSummary,
-            upcomingReminders: diagnostics.upcomingReminders,
+            expiringWarranties: diagnostics.expiringWarranties.slice(0, 8),
+            activeRepairs: diagnostics.activeRepairs.slice(0, 10),
+            dueSchedules: diagnostics.dueSchedules.slice(0, 8),
+            unpaidBills: diagnostics.unpaidBills.slice(0, 10),
+            lowStockItems: diagnostics.lowStockItems.slice(0, 12),
+            pendingShopping: diagnostics.pendingShopping.slice(0, 12),
+            openTasks: diagnostics.openTasks.slice(0, 12),
+            installments: diagnostics.activeInstallments.slice(0, 8),
+            vehicles: diagnostics.vehiclesSummary.slice(0, 6),
+            upcomingReminders: diagnostics.upcomingReminders.slice(0, 10),
+            recurringTemplates: recurringTemplates.slice(0, 10).map((r) => ({
+              title: r.title,
+              kind: r.kind,
+              amount: r.amount,
+              dayOfMonth: r.dayOfMonth,
+              isActive: r.isActive,
+            })),
             documentsCount: diagnostics.documentsCount,
             nextMonthForecast: diagnostics.nextMonthForecast,
             budgetSummary: diagnostics.budgetSummary,
@@ -1061,10 +1377,46 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const errMsg =
+          data?.error || 'در حال حاضر پاسخ‌گویی دستیار هوشمند ممکن نشد. لطفاً لحظاتی دیگر دوباره تلاش کنید.';
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err_${Date.now()}`,
+            sender: 'assistant',
+            text: errMsg,
+            timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return;
+      }
+
       const replyText = data.reply || 'متأسفانه پاسخی دریافت نشد. لطفاً مجدداً امتحان نمایید.';
-      const executedActionSummary = executeAssistantAction(data.assistantAction);
+      const pendingActions: AssistantPendingAction[] = Array.isArray(data.pendingActions)
+        ? data.pendingActions
+        : [];
+      const pendingIds = new Set(pendingActions.map((pa) => pa.id));
+      const shouldAutoExecSingle =
+        data.assistantAction &&
+        (!data.assistantAction.id || !pendingIds.has(data.assistantAction.id)) &&
+        (data.assistantAction.type === 'create_task' ||
+          data.assistantAction.type === 'create_shopping' ||
+          data.assistantAction.type === 'create_maintenance');
+
+      const executedActionSummary = shouldAutoExecSingle
+        ? executeAssistantAction(data.assistantAction)
+        : undefined;
       const assistantMsgId = `assistant_${Date.now()}`;
+
+      if (pendingActions.length > 0) {
+        const initSel: Record<string, boolean> = {};
+        pendingActions.forEach((pa) => {
+          initSel[pa.id] = true;
+        });
+        setSelectedPendingByMsg((prev) => ({ ...prev, [assistantMsgId]: initSel }));
+      }
 
       const assistantMsg: AssistantChatMessage = {
         id: assistantMsgId,
@@ -1073,6 +1425,8 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
         timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
         source: data.source || 'smart_advisor',
         executedActionSummary,
+        pendingActions: pendingActions.length > 0 ? pendingActions : undefined,
+        pendingActionsConfirmed: false,
         suggestedActions: Array.isArray(data.suggestedActions) ? data.suggestedActions : undefined,
       };
 
@@ -1086,20 +1440,23 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
         return [...updated, assistantMsg];
       });
       if (autoSpeakResponses && ttsSupported) {
-        speakMessage(assistantMsgId, replyText);
+        void speakMessage(assistantMsgId, replyText);
       }
-    } catch (err) {
-      console.error('AI chat failed:', err);
+    } catch (err: any) {
+      const isAbort = err?.name === 'AbortError';
       setMessages((prev) => [
         ...prev,
         {
           id: `err_${Date.now()}`,
           sender: 'assistant',
-          text: 'ارتباط با سرور دستیار هوشمند با اختلال مواجه شد. لطفاً لحظاتی دیگر دوباره تلاش کنید.',
+          text: isAbort
+            ? 'پاسخ‌گویی دستیار بیش از حد معمول زمان برد. لطفاً مجدداً تلاش کنید.'
+            : 'ارتباط با سرور دستیار هوشمند با اختلال مواجه شد. لطفاً لحظاتی دیگر دوباره تلاش کنید.',
           timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
     } finally {
+      window.clearTimeout(fetchTimer);
       setIsLoading(false);
     }
   };
@@ -1188,27 +1545,42 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                   ({toPersianDigits(messages.length)} پیام)
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {ttsSupported && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (autoSpeakResponses) stopSpeaking();
-                      setAutoSpeakResponses((v) => !v);
-                    }}
-                    className={`flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
-                      autoSpeakResponses
-                        ? 'hy-btn-soft border-[var(--hy-primary-soft-border)] font-semibold'
-                        : 'border-[var(--hy-border)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] hover:bg-[var(--hy-surface-muted)]'
-                    }`}
-                  >
-                    {autoSpeakResponses ? (
-                      <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
-                    ) : (
-                      <VolumeX className="w-3.5 h-3.5" />
-                    )}
-                    <span>{autoSpeakResponses ? 'پخش صوتی خودکار روشن' : 'پخش صوتی پاسخ‌ها'}</span>
-                  </button>
+                  <>
+                    <select
+                      aria-label="انتخاب صدای دستیار"
+                      value={ttsVoice}
+                      onChange={(e) =>
+                        handleChangeTtsVoice(e.target.value as 'Kore' | 'Zephyr' | 'Puck' | 'Charon')
+                      }
+                      className="text-[11px] px-2 py-1 rounded-lg border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] text-[var(--hy-text)] cursor-pointer focus:outline-none focus:border-[var(--hy-primary)]"
+                    >
+                      <option value="Kore">صدای گرم (Kore)</option>
+                      <option value="Zephyr">صدای روشن (Zephyr)</option>
+                      <option value="Puck">صدای پرانرژی (Puck)</option>
+                      <option value="Charon">صدای بم و آرام (Charon)</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (autoSpeakResponses) stopSpeaking();
+                        setAutoSpeakResponses((v) => !v);
+                      }}
+                      className={`flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                        autoSpeakResponses
+                          ? 'hy-btn-soft border-[var(--hy-primary-soft-border)] font-semibold'
+                          : 'border-[var(--hy-border)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] hover:bg-[var(--hy-surface-muted)]'
+                      }`}
+                    >
+                      {autoSpeakResponses ? (
+                        <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5" />
+                      )}
+                      <span>{autoSpeakResponses ? 'پخش صوتی خودکار روشن' : 'پخش خودکار پاسخ'}</span>
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -1268,6 +1640,75 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                         </div>
                       )}
 
+                      {!isUser &&
+                        msg.pendingActions &&
+                        msg.pendingActions.length > 0 &&
+                        !msg.pendingActionsConfirmed && (
+                          <div className="p-3 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-primary-soft-border)] space-y-2.5">
+                            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--hy-primary)]">
+                              <Zap className="w-3.5 h-3.5 shrink-0" />
+                              <span>کارت تایید سریع عملیات مالی و تقویم</span>
+                            </div>
+                            <div className="space-y-1.5">
+                              {msg.pendingActions.map((pa) => {
+                                const checked = selectedPendingByMsg[msg.id]?.[pa.id] !== false;
+                                return (
+                                  <label
+                                    key={pa.id}
+                                    className="flex items-start gap-2 p-2 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] cursor-pointer hover:border-[var(--hy-primary)] transition-colors"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) =>
+                                        setSelectedPendingByMsg((prev) => ({
+                                          ...prev,
+                                          [msg.id]: {
+                                            ...(prev[msg.id] || {}),
+                                            [pa.id]: e.target.checked,
+                                          },
+                                        }))
+                                      }
+                                      className="mt-0.5 rounded"
+                                    />
+                                    <span className="mt-0.5 text-[var(--hy-primary)] shrink-0">
+                                      {pa.type === 'set_budget' ? (
+                                        <Sliders className="w-3.5 h-3.5" />
+                                      ) : pa.type === 'create_recurring' ? (
+                                        <Repeat className="w-3.5 h-3.5" />
+                                      ) : pa.type === 'create_calendar_note' ? (
+                                        <CalendarPlus className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <Wallet className="w-3.5 h-3.5" />
+                                      )}
+                                    </span>
+                                    <span className="text-[11px] font-medium text-[var(--hy-text)] leading-snug">
+                                      {describePendingAction(pa)}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDismissPendingActions(msg.id)}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-medium text-[var(--hy-text-muted)] hover:bg-[var(--hy-surface)] cursor-pointer"
+                              >
+                                صرف‌نظر
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmPendingActions(msg.id)}
+                                className="hy-btn-primary px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer shadow-xs"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>تایید و ثبت در برنامه</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
                       {!isUser && msg.suggestedActions && msg.suggestedActions.length > 0 && onNavigate && (
                         <div className="flex flex-wrap gap-1.5 pt-1.5 border-t border-[var(--hy-border)]">
                           {msg.suggestedActions.map((act, idx) => (
@@ -1292,13 +1733,18 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                         {!isUser && ttsSupported ? (
                           <button
                             type="button"
-                            onClick={() => speakMessage(msg.id, msg.text)}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--hy-text-muted)] hover:text-[var(--hy-primary)] cursor-pointer"
+                            onClick={() => void speakMessage(msg.id, msg.text)}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--hy-text-muted)] hover:text-[var(--hy-primary)] cursor-pointer transition-colors"
                           >
-                            {speakingMsgId === msg.id ? (
+                            {loadingTtsMsgId === msg.id ? (
                               <>
-                                <VolumeX className="w-3 h-3 text-rose-600" />
-                                <span className="text-rose-700">توقف پخش</span>
+                                <Loader2 className="w-3 h-3 animate-spin text-[var(--hy-primary)]" />
+                                <span className="text-[var(--hy-primary)]">در حال تبدیل به صدا...</span>
+                              </>
+                            ) : speakingMsgId === msg.id ? (
+                              <>
+                                <VolumeX className="w-3 h-3 text-rose-500" />
+                                <span className="text-rose-500">توقف پخش</span>
                               </>
                             ) : (
                               <>
@@ -1348,7 +1794,7 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                         href={typeof window !== 'undefined' ? window.location.href : '/'}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-700 text-white text-[10px] font-bold hover:bg-rose-800"
+                        className="hy-btn-danger inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold"
                       >
                         <ExternalLink className="w-3 h-3" />
                         <span>باز کردن در تب مستقل</span>
@@ -1357,7 +1803,7 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => audioFileInputRef.current?.click()}
-                      className="px-2 py-0.5 rounded bg-white border border-rose-300 text-rose-700 text-[10px] font-semibold cursor-pointer"
+                      className="px-2 py-0.5 rounded bg-[var(--hy-surface)] border border-rose-300 text-rose-700 text-[10px] font-semibold cursor-pointer"
                     >
                       ارسال فایل صوتی
                     </button>
@@ -1385,7 +1831,7 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => stopVoiceRecording('send')}
-                      className="px-2.5 py-1 rounded-lg bg-rose-600 text-white hover:bg-rose-700 text-[10px] font-bold cursor-pointer flex items-center gap-1"
+                      className="hy-btn-danger px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer flex items-center gap-1"
                     >
                       <Send className="w-3 h-3 rotate-180" />
                       <span>توقف و ارسال فوری</span>
@@ -1393,7 +1839,7 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => stopVoiceRecording('attach')}
-                      className="px-2 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 text-[10px] cursor-pointer flex items-center gap-1"
+                      className="px-2 py-1 rounded-lg bg-[var(--hy-surface)] border border-rose-300 text-rose-800 text-[10px] cursor-pointer flex items-center gap-1"
                     >
                       <Square className="w-2.5 h-2.5" />
                       <span>پیش‌نمایش</span>
@@ -1505,7 +1951,7 @@ export const AssistantModule: React.FC<AssistantModuleProps> = ({
                   }
                   className={`p-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${
                     isListening
-                      ? 'bg-rose-600 border-rose-700 text-white animate-pulse'
+                      ? 'hy-btn-danger border-rose-700 animate-pulse'
                       : 'border-[var(--hy-border)] bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] hover:border-[var(--hy-primary-soft-border)] text-[var(--hy-text-muted)] hover:text-[var(--hy-primary)]'
                   }`}
                 >

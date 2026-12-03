@@ -602,7 +602,7 @@ export const InstallmentsModule: React.FC<InstallmentsModuleProps> = ({
                 placeholder="مثال: وام مسکن، قسط خودرو، خرید قسطی یخچال..."
                 value={formData.title}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
@@ -616,7 +616,7 @@ export const InstallmentsModule: React.FC<InstallmentsModuleProps> = ({
                   onChange={(e) =>
                     setFormData({ ...formData, category: e.target.value as InstallmentCategory })
                   }
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 >
                   {(Object.keys(INSTALLMENT_CATEGORY_META) as InstallmentCategory[]).map((cat) => (
                     <option key={cat} value={cat}>
@@ -635,7 +635,7 @@ export const InstallmentsModule: React.FC<InstallmentsModuleProps> = ({
                   placeholder="مثال: بانک مسکن، دیجی‌پی..."
                   value={formData.lenderName}
                   onChange={(e) => setFormData({ ...formData, lenderName: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
             </div>

@@ -603,7 +603,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 placeholder={focusedField === 'issueTitle' ? '' : 'مثال: افت فشار بار پکیج، لرزش لباسشویی'}
                 value={formData.title || ''}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
@@ -615,7 +615,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 <select
                   value={formData.assetId || ''}
                   onChange={(e) => setFormData({ ...formData, assetId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 >
                   <option value="">تأسیسات و ساختمان عمومی</option>
                   {assets.map((asset) => (
@@ -633,7 +633,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 <select
                   value={formData.priority}
                   onChange={(e) => setFormData({ ...formData, priority: e.target.value as any })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 >
                   <option value="low">پایین (غیرضروری)</option>
                   <option value="medium">متوسط (عادی)</option>
@@ -654,7 +654,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 onFocus={() => setFocusedField('issueDesc')}
                 onBlur={() => setFocusedField(null)}
                 placeholder={focusedField === 'issueDesc' ? '' : 'شرح علامت خرابی یا کد خطای دستگاه'}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
@@ -670,7 +670,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                   placeholder={focusedField === 'techName' ? '' : 'مثال: مهندس احمدی'}
                   value={formData.technicianName || ''}
                   onChange={(e) => setFormData({ ...formData, technicianName: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
 
@@ -686,7 +686,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                   placeholder={focusedField === 'techPhone' ? '' : '0912...'}
                   value={formData.technicianPhone || ''}
                   onChange={(e) => setFormData({ ...formData, technicianPhone: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg text-left"
                 />
               </div>
             </div>
@@ -784,7 +784,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 placeholder={focusedField === 'schedTitle' ? '' : 'مثال: شستشوی فیلتر کولر گازی'}
                 value={scheduleData.title || ''}
                 onChange={(e) => setScheduleData({ ...scheduleData, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
@@ -796,7 +796,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 <select
                   value={scheduleData.assetId || ''}
                   onChange={(e) => setScheduleData({ ...scheduleData, assetId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 >
                   <option value="">تأسیسات عمومی</option>
                   {assets.map((asset) => (
@@ -826,7 +826,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                         e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)),
                     })
                   }
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
             </div>

@@ -1,4 +1,4 @@
-import { FinancialTransaction, AppLanguage, InstallmentPlan } from '../types';
+import { FinancialTransaction, AppLanguage, InstallmentPlan, RecurringTemplate } from '../types';
 import { getTodayPersian, parsePersianDate, PERSIAN_MONTHS } from './persianDate';
 import { toPersianDigits } from './formatters';
 
@@ -238,6 +238,7 @@ export interface ComprehensiveForecastSummary {
   sma: ExpenseForecastResult;
   activeInstallmentsMonthly: number;
   unpaidBillsTotal: number;
+  recurringMonthlyTotal: number;
   vehicleProjectedAverage: number;
   combinedProjectedTotal: number;
   recommendedBudget: number;
@@ -247,6 +248,8 @@ export const buildComprehensiveNextMonthForecast = (params: {
   transactions: FinancialTransaction[];
   installmentAmounts?: number[];
   unpaidBillAmounts?: number[];
+  unpaidBillTitles?: string[];
+  recurringTemplates?: RecurringTemplate[];
   vehicleLogCosts?: number[];
   windowSize?: number;
   language?: AppLanguage;
@@ -264,6 +267,19 @@ export const buildComprehensiveNextMonthForecast = (params: {
     (s, v) => s + Math.max(0, v || 0),
     0
   );
+
+  const unpaidTitleSet = new Set(
+    (params.unpaidBillTitles || []).map((t) => t.trim().toLowerCase()).filter(Boolean)
+  );
+  const recurringMonthlyTotal = (params.recurringTemplates || [])
+    .filter((tpl) => tpl.isActive && (tpl.amount || 0) > 0)
+    .reduce((sum, tpl) => {
+      if (tpl.kind === 'bill' && unpaidTitleSet.has(tpl.title.trim().toLowerCase())) {
+        return sum;
+      }
+      return sum + Math.max(0, Math.round(tpl.amount || 0));
+    }, 0);
+
   const vehicleTotal = (params.vehicleLogCosts || []).reduce(
     (s, v) => s + Math.max(0, v || 0),
     0
@@ -273,10 +289,10 @@ export const buildComprehensiveNextMonthForecast = (params: {
       ? Math.round(vehicleTotal / Math.max(1, Math.min(3, sma.monthsWithData || 1)))
       : 0;
 
-  // Avoid double counting if SMA already includes everything; treat active installments & unpaid bills cleanly
+  // Avoid double counting if SMA already includes everything; treat active installments, unpaid bills & recurring templates cleanly
   const variableBaseline = sma.nextMonthForecast;
   const combinedProjectedTotal =
-    variableBaseline + activeInstallmentsMonthly + unpaidBillsTotal;
+    variableBaseline + activeInstallmentsMonthly + unpaidBillsTotal + recurringMonthlyTotal;
   const recommendedBudget =
     combinedProjectedTotal > 0
       ? Math.ceil(combinedProjectedTotal / 100000) * 100000
@@ -286,6 +302,7 @@ export const buildComprehensiveNextMonthForecast = (params: {
     sma,
     activeInstallmentsMonthly,
     unpaidBillsTotal,
+    recurringMonthlyTotal,
     vehicleProjectedAverage,
     combinedProjectedTotal,
     recommendedBudget,

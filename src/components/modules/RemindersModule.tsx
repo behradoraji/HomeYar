@@ -703,7 +703,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
               return (
                 <div
                   key={ev.id}
-                  className="p-3 rounded-xl bg-white border border-amber-200/80 flex flex-col justify-between gap-2.5 shadow-2xs"
+                  className="hy-card p-3 rounded-xl border-amber-200/80 flex flex-col justify-between gap-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -1341,7 +1341,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           </div>
 
           {filteredReminders.length === 0 ? (
-            <div className="p-12 text-center rounded-2xl bg-white border border-stone-200 shadow-xs space-y-2">
+            <div className="hy-card p-12 text-center rounded-2xl space-y-2">
               <CheckCircle className="w-10 h-10 text-emerald-500 mx-auto" />
               <h3 className="text-sm font-bold text-stone-800">هیچ یادآوری معوقه‌ای وجود ندارد</h3>
               <p className="text-xs text-stone-400">
@@ -1360,8 +1360,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                 return (
                   <div
                     key={rem.id}
-                    className={`p-5 rounded-2xl border bg-white shadow-xs space-y-3 flex flex-col justify-between ${
-                      rem.urgency === 'urgent' ? 'border-amber-300' : 'border-stone-200'
+                    className={`hy-card p-5 rounded-2xl space-y-3 flex flex-col justify-between ${
+                      rem.urgency === 'urgent' ? 'border-amber-300' : ''
                     }`}
                   >
                     <div className="space-y-2">
@@ -1406,7 +1406,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                               [rem.id]: e.target.value,
                             }))
                           }
-                          className="grow px-2 py-1 text-[11px] border border-stone-200 rounded-lg bg-white text-stone-700 cursor-pointer"
+                          className="hy-input grow px-2 py-1 text-[11px] rounded-lg cursor-pointer"
                         >
                           {familyMembers.map((m) => (
                             <option key={m.id} value={m.name}>

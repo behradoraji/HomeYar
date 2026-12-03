@@ -9,6 +9,7 @@ import {
   BankCard,
   UserRole,
   InstallmentPlan,
+  RecurringTemplate,
 } from '../../types';
 import { formatCurrency, toPersianDigits } from '../../utils/formatters';
 import { computeMonthlyInstallmentSummary } from '../../utils/expenseForecast';
@@ -31,6 +32,8 @@ import {
   Palette,
   AlertTriangle,
   FileSpreadsheet,
+  Repeat,
+  Power,
 } from 'lucide-react';
 import { useClickOutside } from '../../hooks/useClickOutside';
 import {
@@ -82,11 +85,16 @@ interface FinanceModuleProps {
   familyMembers: FamilyMember[];
   assets?: Asset[];
   installments?: InstallmentPlan[];
+  recurringTemplates?: RecurringTemplate[];
   currentUserRole?: UserRole;
   onAddTransaction: (trx: Omit<FinancialTransaction, 'id'>) => void;
   onUpdateTransaction?: (trx: FinancialTransaction) => void;
   onDeleteTransaction: (trxId: string) => void;
   onUpdateBudget: (budget: MonthlyBudget) => void;
+  onAddRecurringTemplate?: (tpl: Omit<RecurringTemplate, 'id' | 'createdAt'>) => void;
+  onToggleRecurringTemplate?: (tpl: RecurringTemplate) => void;
+  onDeleteRecurringTemplate?: (id: string) => void;
+  onGenerateRecurringNow?: () => void;
 }
 
 const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
@@ -131,11 +139,16 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
   familyMembers,
   assets,
   installments = [],
+  recurringTemplates = [],
   currentUserRole = 'owner',
   onAddTransaction,
   onUpdateTransaction,
   onDeleteTransaction,
   onUpdateBudget,
+  onAddRecurringTemplate,
+  onToggleRecurringTemplate,
+  onDeleteRecurringTemplate,
+  onGenerateRecurringNow,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -161,6 +174,15 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<FinancialTransaction | null>(null);
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
+  const [isRecurringModalOpen, setIsRecurringModalOpen] = useState(false);
+  const [recForm, setRecForm] = useState({
+    title: '',
+    category: 'building_charge' as ExpenseCategory,
+    amount: 0,
+    dayOfMonth: 1,
+    notes: '',
+    autoGenerate: true,
+  });
   const [isBankCardManagerOpen, setIsBankCardManagerOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<BankCard | null>(null);
   const [trxToDelete, setTrxToDelete] = useState<FinancialTransaction | null>(null);
@@ -655,6 +677,32 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
     };
   };
 
+  const expenseTemplates = recurringTemplates.filter((t) => t.kind === 'expense');
+
+  const handleSaveRecurringExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recForm.title.trim() || !onAddRecurringTemplate) return;
+    onAddRecurringTemplate({
+      homeId,
+      kind: 'expense',
+      title: recForm.title.trim(),
+      category: recForm.category,
+      amount: Math.max(0, Number(recForm.amount) || 0),
+      dayOfMonth: Math.min(29, Math.max(1, Number(recForm.dayOfMonth) || 1)),
+      notes: recForm.notes.trim() || undefined,
+      isActive: true,
+      autoGenerate: recForm.autoGenerate,
+    });
+    setRecForm({
+      title: '',
+      category: 'building_charge',
+      amount: 0,
+      dayOfMonth: 1,
+      notes: '',
+      autoGenerate: true,
+    });
+  };
+
   return (
     <div className="space-y-5 pb-12">
       {/* Top Banner & Summary Card */}
@@ -683,6 +731,18 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>خروجی اکسل</span>
           </button>
+
+          {onAddRecurringTemplate && (
+            <button
+              type="button"
+              onClick={() => setIsRecurringModalOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--hy-text)] bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] border border-[var(--hy-border)] rounded-xl transition-colors cursor-pointer"
+              title="ثبت و مدیریت هزینه‌های تکرارشونده ماهانه"
+            >
+              <Repeat className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+              <span>هزینه‌های تکرارشونده ({toPersianDigits(expenseTemplates.length)})</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1187,15 +1247,15 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="p-4 rounded-xl bg-white border border-stone-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+      <div className="hy-card p-4 rounded-xl flex flex-col md:flex-row gap-3 items-center justify-between">
         <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 text-stone-400 absolute right-3 top-2.5" />
+          <Search className="w-4 h-4 text-[var(--hy-text-subtle)] absolute right-3 top-2.5" />
           <input
             type="text"
             placeholder="جستجوی عنوان هزینه، پرداخت‌کننده یا کارت..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pr-9 pl-3 py-2 text-xs border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+            className="hy-input w-full pr-9 pl-3 py-2 text-xs rounded-lg"
           />
         </div>
 
@@ -1203,7 +1263,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
-            className="px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-stone-50 text-stone-700 focus:outline-hidden cursor-pointer"
+            className="hy-input px-3 py-1.5 text-xs rounded-lg cursor-pointer"
           >
             <option value="all">همه تراکنش‌ها</option>
             <option value="expense">فقط برداشت‌ها و هزینه‌ها</option>
@@ -1213,7 +1273,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className="px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-stone-50 text-stone-700 focus:outline-hidden cursor-pointer"
+            className="hy-input px-3 py-1.5 text-xs rounded-lg cursor-pointer"
           >
             <option value="all">همه دسته‌ها</option>
             {Object.entries(CATEGORY_LABELS).map(([catKey, label]) => (
@@ -1226,10 +1286,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
       </div>
 
       {/* Transactions Table */}
-      <div className="rounded-2xl border border-stone-200 bg-white overflow-hidden shadow-xs">
+      <div className="hy-card rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-right text-xs">
-            <thead className="bg-stone-50/80 border-b border-stone-200 text-stone-600 font-semibold">
+            <thead className="bg-[var(--hy-surface-muted)] border-b border-[var(--hy-border)] text-[var(--hy-text-muted)] font-semibold">
               <tr>
                 <th className="py-3 px-4">شرح تراکنش</th>
                 <th className="py-3 px-4">دسته‌بندی</th>
@@ -1240,7 +1300,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                 <th className="py-3 px-4 text-center">عملیات</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-stone-100">
+            <tbody className="divide-y divide-[var(--hy-border)]">
               {filteredTransactions.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-stone-400">
@@ -1381,7 +1441,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                             : prev.category || 'groceries',
                     }));
                   }}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   <option value="expense">هزینه و برداشت</option>
                   <option value="income">واریز به تنخواه</option>
@@ -1389,13 +1449,13 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   دسته‌بندی
                 </label>
                 <select
                   value={formData.category}
                   onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {(formData.type === 'income' ? INCOME_CATEGORY_KEYS : EXPENSE_CATEGORY_KEYS).map(
                     (key) => (
@@ -1409,7 +1469,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 عنوان هزینه یا بابت <span className="text-rose-500">*</span>
               </label>
               <input
@@ -1420,7 +1480,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                 onFocus={() => setFocusedField('trxTitle')}
                 onBlur={() => setFocusedField(null)}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
@@ -1446,13 +1506,13 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   کارت بانکی مبدأ / مقصد
                 </label>
                 <select
                   value={formData.bankCardId || ''}
                   onChange={(e) => setFormData({ ...formData, bankCardId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   <option value="">بدون کارت (نقدی / سایر)</option>
                   {bankCards.map((card) => (
@@ -1464,13 +1524,13 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   پرداخت شده توسط
                 </label>
                 <select
                   value={formData.paidByMemberId || ''}
                   onChange={(e) => setFormData({ ...formData, paidByMemberId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {familyMembers.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -1482,7 +1542,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 توضیحات و شماره پیگیری
               </label>
               <textarea
@@ -1492,7 +1552,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                 onBlur={() => setFocusedField(null)}
                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                 placeholder={focusedField === 'trxNotes' ? '' : 'یادداشت، نام فروشگاه یا کد پیگیری...'}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
@@ -1515,7 +1575,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => setPendingOverdraft(null)}
-                    className="px-3 py-1.5 rounded-lg bg-white border border-stone-300 text-stone-700 font-medium cursor-pointer hover:bg-stone-50"
+                    className="px-3 py-1.5 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] text-[var(--hy-text)] font-medium cursor-pointer"
                   >
                     بازگشت و اصلاح مبلغ
                   </button>
@@ -1527,7 +1587,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         pendingOverdraft.editingTarget
                       )
                     }
-                    className="px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold cursor-pointer"
+                    className="hy-btn-danger px-3.5 py-1.5 rounded-lg font-semibold cursor-pointer"
                   >
                     بله، با کسری ثبت شود
                   </button>
@@ -1535,7 +1595,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => {
@@ -1543,13 +1603,13 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                   setEditingTransaction(null);
                   setPendingOverdraft(null);
                 }}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 text-xs font-semibold text-white bg-amber-800 hover:bg-amber-900 rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 {editingTransaction ? 'ذخیره تغییرات هزینه' : 'ثبت تراکنش'}
               </button>
@@ -1573,20 +1633,20 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
         >
           <div className="space-y-4">
             {isAdminOrOwner ? (
-            <form onSubmit={handleSaveCard} className="space-y-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200">
-              <div className="font-bold text-stone-800 text-xs">
+            <form onSubmit={handleSaveCard} className="space-y-3 p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)]">
+              <div className="font-bold text-[var(--hy-text)] text-xs">
                 {editingCard ? 'ویرایش کارت بانکی' : 'افزودن کارت بانکی جدید'}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] text-stone-600 font-medium">نام بانک</label>
+                    <label className="text-[11px] text-[var(--hy-text-muted)] font-medium">نام بانک</label>
                     {isAdminOrOwner && (
                       <button
                         type="button"
                         onClick={() => setShowAddBankInput(!showAddBankInput)}
-                        className="text-[10px] font-semibold text-amber-800 hover:text-amber-900 cursor-pointer"
+                        className="text-[10px] font-semibold text-[var(--hy-primary)] hover:underline cursor-pointer"
                       >
                         {showAddBankInput ? 'بستن' : '+ افزودن بانک جدید'}
                       </button>
@@ -1600,12 +1660,12 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         placeholder="نام بانک جدید..."
                         value={newBankNameInput}
                         onChange={(e) => setNewBankNameInput(e.target.value)}
-                        className="grow px-2.5 py-1.5 text-xs border border-stone-200 rounded-lg bg-white"
+                        className="hy-input grow px-2.5 py-1.5 text-xs rounded-lg"
                       />
                       <button
                         type="button"
                         onClick={handleAddNewBank}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-amber-800 rounded-lg cursor-pointer shrink-0"
+                        className="hy-btn-primary px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer shrink-0"
                       >
                         ثبت
                       </button>
@@ -1614,7 +1674,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                     <select
                       value={cardForm.bankName}
                       onChange={(e) => setCardForm({ ...cardForm, bankName: e.target.value })}
-                      className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                      className="hy-input w-full px-3 py-1.5 text-xs rounded-lg cursor-pointer"
                     >
                       {bankNames.map((bn) => (
                         <option key={bn} value={bn}>
@@ -1626,7 +1686,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] text-stone-600 font-medium mb-1">
+                  <label className="block text-[11px] text-[var(--hy-text-muted)] font-medium mb-1">
                     شماره کارت ۱۶ رقمی
                   </label>
                   <input
@@ -1645,17 +1705,17 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         cardNumber: formatCardNumberInput(e.target.value),
                       })
                     }
-                    className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white font-mono text-left placeholder:font-sans placeholder:text-stone-400"
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg font-mono text-left placeholder:font-sans"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] text-stone-600 font-medium mb-1">صاحب کارت / حساب</label>
+                <label className="block text-[11px] text-[var(--hy-text-muted)] font-medium mb-1">صاحب کارت / حساب</label>
                 <select
                   value={cardForm.ownerSelection}
                   onChange={(e) => setCardForm({ ...cardForm, ownerSelection: e.target.value })}
-                  className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3 py-1.5 text-xs rounded-lg cursor-pointer"
                 >
                   {familyMembers.map((member) => (
                     <option key={member.id} value={member.name}>
@@ -1668,7 +1728,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
 
               {cardForm.ownerSelection === '__other__' && (
                 <div>
-                  <label className="block text-[11px] text-stone-600 font-medium mb-1">
+                  <label className="block text-[11px] text-[var(--hy-text-muted)] font-medium mb-1">
                     نام شخص دیگر و توضیحات حساب <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -1677,7 +1737,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                     placeholder="مثلاً: مدیر ساختمان آقای فرهمند، یا حساب مشترک..."
                     value={cardForm.customOwnerNote}
                     onChange={(e) => setCardForm({ ...cardForm, customOwnerNote: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white"
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg"
                   />
                 </div>
               )}
@@ -1695,34 +1755,34 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         customOwnerNote: '',
                       });
                     }}
-                    className="px-3 py-1.5 text-xs text-stone-600 bg-stone-200 rounded-lg cursor-pointer"
+                    className="px-3 py-1.5 text-xs text-[var(--hy-text-muted)] bg-[var(--hy-surface)] rounded-lg cursor-pointer"
                   >
                     انصراف
                   </button>
                 )}
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-semibold text-white bg-amber-800 hover:bg-amber-900 rounded-lg cursor-pointer"
+                  className="hy-btn-primary px-4 py-1.5 text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   {editingCard ? 'ذخیره تغییرات کارت' : 'ثبت کارت جدید'}
                 </button>
               </div>
             </form>
             ) : (
-              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-600">
+              <div className="p-3 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-xs text-[var(--hy-text-muted)]">
                 افزودن، ویرایش یا حذف کارت‌های بانکی و بانک‌ها فقط توسط مدیر یا مالک خانه امکان‌پذیر است.
               </div>
             )}
 
             {/* Admin Bank Names Quick Delete if custom */}
             {isAdminOrOwner && bankNames.length > 15 && (
-              <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 text-[11px] space-y-1.5">
-                <span className="font-semibold text-stone-600 block">بانک‌های افزوده‌شده توسط مدیر:</span>
+              <div className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-[11px] space-y-1.5">
+                <span className="font-semibold text-[var(--hy-text-muted)] block">بانک‌های افزوده‌شده توسط مدیر:</span>
                 <div className="flex flex-wrap gap-1.5">
                   {bankNames.slice(15).map((customBank) => (
                     <span
                       key={customBank}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-stone-200 rounded-md text-stone-700"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-[var(--hy-surface)] border border-[var(--hy-border)] rounded-md text-[var(--hy-text)]"
                     >
                       <span>{customBank}</span>
                       <button
@@ -1744,22 +1804,22 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
 
             {/* List of existing cards */}
             <div className="space-y-2 max-h-60 overflow-y-auto">
-              <div className="text-xs font-bold text-stone-700">کارت‌های ثبت شده ({toPersianDigits(bankCards.length)})</div>
+              <div className="text-xs font-bold text-[var(--hy-text)]">کارت‌های ثبت شده ({toPersianDigits(bankCards.length)})</div>
               {bankCards.map((card) => (
                 <div
                   key={card.id}
-                  className="p-3 rounded-xl border border-stone-200 bg-white shadow-2xs flex items-center justify-between"
+                  className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface)] shadow-2xs flex items-center justify-between"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-stone-900 text-white flex items-center justify-center shrink-0">
+                    <div className="hy-btn-primary w-8 h-8 rounded-lg flex items-center justify-center shrink-0">
                       <CreditCard className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="font-bold text-stone-900 text-xs">{card.bankName}</div>
-                      <div className="text-[11px] font-mono text-stone-500 tabular-nums" dir="ltr">
+                      <div className="font-bold text-[var(--hy-text)] text-xs">{card.bankName}</div>
+                      <div className="text-[11px] font-mono text-[var(--hy-text-muted)] tabular-nums" dir="ltr">
                         {toPersianDigits(card.cardNumber)}
                       </div>
-                      <div className="text-[10px] text-stone-400">
+                      <div className="text-[10px] text-[var(--hy-text-subtle)]">
                         صاحب حساب: {card.ownerName}
                         {card.ownerType === 'other' && ' (سایر)'}
                       </div>
@@ -1780,7 +1840,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                             customOwnerNote: isMember && card.ownerType !== 'other' ? '' : (card.ownerNote || card.ownerName),
                           });
                         }}
-                        className="p-1.5 text-stone-500 hover:text-stone-900 rounded-md cursor-pointer"
+                        className="p-1.5 text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
                         title="ویرایش کارت"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -1801,11 +1861,11 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               ))}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-stone-100">
+            <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsBankCardManagerOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-700 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
               >
                 بستن
               </button>
@@ -1839,22 +1899,207 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsBudgetModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-xs font-semibold text-white bg-amber-800 hover:bg-amber-900 rounded-lg cursor-pointer"
+                className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 ذخیره سقف بودجه
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {/* Recurring Monthly Expenses Modal */}
+      {isRecurringModalOpen && (
+        <Modal
+          isOpen={true}
+          onClose={() => setIsRecurringModalOpen(false)}
+          title="هزینه‌های ثابت و تکرارشونده ماهانه"
+          description="هزینه‌های تکراری هر ماه (مثل اجاره، حق اشتراک، سرویس یا نظافت ماهانه) را ثبت کنید تا سر موعد در دفتر مالی درج شوند."
+          maxWidth="md"
+        >
+          <div className="space-y-4">
+            <form
+              onSubmit={handleSaveRecurringExpense}
+              className="p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-3"
+            >
+              <div className="text-xs font-bold text-[var(--hy-text)]">ثبت هزینه ماهانه جدید</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--hy-text-muted)] mb-1">
+                    عنوان هزینه *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="مثلاً: اجاره خانه، سرویس‌کار ماهانه..."
+                    value={recForm.title}
+                    onChange={(e) => setRecForm({ ...recForm, title: e.target.value })}
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--hy-text-muted)] mb-1">
+                    دسته‌بندی
+                  </label>
+                  <select
+                    value={recForm.category}
+                    onChange={(e) =>
+                      setRecForm({ ...recForm, category: e.target.value as ExpenseCategory })
+                    }
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg cursor-pointer"
+                  >
+                    {EXPENSE_CATEGORY_KEYS.map((key) => (
+                      <option key={key} value={key}>
+                        {CATEGORY_LABELS[key]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="sm:col-span-2">
+                  <CurrencyInput
+                    label="مبلغ ماهانه (تومان)"
+                    value={recForm.amount}
+                    onChange={(val) => setRecForm({ ...recForm, amount: val })}
+                    placeholder="۱,۵۰۰,۰۰۰"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--hy-text-muted)] mb-1">
+                    روز ثبت در ماه (۱ تا ۲۹)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={29}
+                    value={recForm.dayOfMonth}
+                    onChange={(e) =>
+                      setRecForm({
+                        ...recForm,
+                        dayOfMonth: Math.min(29, Math.max(1, Number(e.target.value) || 1)),
+                      })
+                    }
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <input
+                type="text"
+                placeholder="توضیحات اختیاری..."
+                value={recForm.notes}
+                onChange={(e) => setRecForm({ ...recForm, notes: e.target.value })}
+                className="hy-input w-full px-3 py-1.5 text-xs rounded-lg"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--hy-text-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recForm.autoGenerate}
+                    onChange={(e) => setRecForm({ ...recForm, autoGenerate: e.target.checked })}
+                    className="rounded"
+                  />
+                  <span>ثبت خودکار ماهانه در دفتر مالی</span>
+                </label>
+
+                <button
+                  type="submit"
+                  className="hy-btn-primary px-4 py-1.5 text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  + ذخیره هزینه ثابت
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[var(--hy-text)]">
+                  لیست هزینه‌های تکرارشونده ({toPersianDigits(expenseTemplates.length)})
+                </span>
+                {onGenerateRecurringNow && expenseTemplates.some((t) => t.isActive) && (
+                  <button
+                    type="button"
+                    onClick={onGenerateRecurringNow}
+                    className="hy-btn-soft px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
+                  >
+                    اعمال برای این ماه
+                  </button>
+                )}
+              </div>
+
+              {expenseTemplates.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[var(--hy-text-subtle)] border border-dashed border-[var(--hy-border)] rounded-xl">
+                  هنوز هزینه ثابت ماهانه‌ای ثبت نشده است.
+                </div>
+              ) : (
+                expenseTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface)] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-[var(--hy-text)] truncate">{tpl.title}</div>
+                      <div className="text-[11px] text-[var(--hy-text-muted)] tabular-nums mt-0.5">
+                        {formatCurrency(tpl.amount)} · هر ماه روز {toPersianDigits(tpl.dayOfMonth)}
+                        {tpl.lastGeneratedMonth ? ` · آخرین ثبت: ${toPersianDigits(tpl.lastGeneratedMonth)}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onToggleRecurringTemplate && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleRecurringTemplate({ ...tpl, isActive: !tpl.isActive })
+                          }
+                          className={`px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${
+                            tpl.isActive
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] border border-[var(--hy-border)]'
+                          }`}
+                        >
+                          <Power className="w-3 h-3" />
+                          <span>{tpl.isActive ? 'فعال' : 'متوقف'}</span>
+                        </button>
+                      )}
+                      {onDeleteRecurringTemplate && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecurringTemplate(tpl.id)}
+                          className="p-1 text-[var(--hy-text-subtle)] hover:text-rose-600 rounded cursor-pointer"
+                          title="حذف الگو"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
+              <button
+                type="button"
+                onClick={() => setIsRecurringModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
+              >
+                بستن
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
 

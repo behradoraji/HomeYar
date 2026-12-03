@@ -11,6 +11,7 @@ import {
   PeriodicMaintenanceSchedule,
   InstallmentPlan,
   Vehicle,
+  DocumentItem,
   CalendarNote,
   NavigationModule,
   NavigationDeepLink,
@@ -19,6 +20,7 @@ import {
   AppLanguage,
 } from '../../types';
 import { DashboardCalendar } from './DashboardCalendar';
+import { computeVehicleAndDocumentAlerts } from '../../services/storageService';
 import {
   formatCurrency,
   toPersianDigits,
@@ -58,6 +60,8 @@ import {
   TrendingUp,
   BarChart3,
   Wallet,
+  Car,
+  FileWarning,
 } from 'lucide-react';
 
 interface DashboardModuleProps {
@@ -72,6 +76,7 @@ interface DashboardModuleProps {
   schedules?: PeriodicMaintenanceSchedule[];
   installments?: InstallmentPlan[];
   vehicles?: Vehicle[];
+  documents?: DocumentItem[];
   calendarNotes?: CalendarNote[];
   authSession?: AuthSession | null;
   currentMemberId?: string;
@@ -108,6 +113,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   schedules = [],
   installments = [],
   vehicles = [],
+  documents = [],
   calendarNotes = [],
   authSession,
   currentMemberId,
@@ -176,6 +182,11 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   );
 
   const smaForecast = buildExpenseForecastWithSMA(transactions, 3, language);
+  const autoAlerts = React.useMemo(
+    () => computeVehicleAndDocumentAlerts(currentHome.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentHome.id, vehicles, documents]
+  );
 
   const CATEGORY_NAMES: Record<string, string> = {
     utilities: isEn ? 'Utilities & Bills' : 'قبوض و انشعابات',
@@ -339,6 +350,78 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           <span>دستیار هوشمند خانه‌یار</span>
         </button>
       </div>
+
+      {/* 2.5 Automatic Vehicle Mileage, Insurance & Document Expiry Alerts Strip */}
+      {autoAlerts.length > 0 && (
+        <div className="hy-card p-3.5 sm:p-4 rounded-2xl border-rose-200 bg-rose-50/50 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-rose-800">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                هشدارهای خودکار خودرو و اعتبار مدارک ({toPersianDigits(autoAlerts.length)} مورد)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('reminders')}
+              className="text-[11px] font-semibold text-rose-700 hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <span>مدیریت همه یادآورها</span>
+              <ArrowLeft className="w-3 h-3" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+            {autoAlerts.slice(0, 6).map((alert) => {
+              const isOverdue = alert.severity === 'overdue';
+              const isUrgent = alert.severity === 'urgent';
+              return (
+                <button
+                  key={alert.id}
+                  type="button"
+                  onClick={() =>
+                    onNavigate(alert.targetModule, {
+                      itemId: alert.targetItemId,
+                      itemTitle: alert.title,
+                    })
+                  }
+                  className={`text-right p-2.5 rounded-xl border transition-all flex items-start justify-between gap-2.5 cursor-pointer hover:opacity-95 ${
+                    isOverdue
+                      ? 'bg-rose-100/70 border-rose-300 text-rose-900'
+                      : isUrgent
+                        ? 'bg-amber-50 border-amber-300 text-amber-950'
+                        : 'bg-[var(--hy-surface)] border-[var(--hy-border)] text-[var(--hy-text)]'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    {alert.targetModule === 'vehicles' ? (
+                      <Car className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                    ) : (
+                      <FileWarning className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold truncate">{alert.title}</div>
+                      <div className="text-[10px] opacity-85 line-clamp-1 mt-0.5">
+                        {alert.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                      isOverdue
+                        ? 'bg-rose-700 text-[#FFFFFF]'
+                        : isUrgent
+                          ? 'bg-amber-700 text-[#FFFFFF]'
+                          : 'bg-[var(--hy-primary-soft)] text-[var(--hy-primary)]'
+                    }`}
+                  >
+                    {isOverdue ? 'منقضی' : isUrgent ? 'فوری' : 'نزدیک'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* 3. High-Level Bento KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

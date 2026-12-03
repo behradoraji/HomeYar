@@ -4,6 +4,7 @@ import {
   CustomServiceType,
   UserRole,
   NavigationDeepLink,
+  RecurringTemplate,
 } from '../../types';
 import { formatCurrency, toPersianDigits } from '../../utils/formatters';
 import { getDaysUntilPersianDate, getTodayPersian } from '../../utils/persianDate';
@@ -27,6 +28,8 @@ import {
   Upload,
   ScanLine,
   Loader2,
+  Repeat,
+  Power,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -42,6 +45,7 @@ import {
 interface ServicesModuleProps {
   homeId: string;
   utilities: UtilityService[];
+  recurringTemplates?: RecurringTemplate[];
   currentUserRole?: UserRole;
   focusTarget?: NavigationDeepLink | null;
   onAddUtility: (service: Omit<UtilityService, 'id'>) => void;
@@ -51,6 +55,10 @@ interface ServicesModuleProps {
     receiptInfo?: { receiptNumber?: string; receiptImage?: string }
   ) => void;
   onDeleteUtility: (utilityId: string) => void;
+  onAddRecurringTemplate?: (tpl: Omit<RecurringTemplate, 'id' | 'createdAt'>) => void;
+  onToggleRecurringTemplate?: (tpl: RecurringTemplate) => void;
+  onDeleteRecurringTemplate?: (id: string) => void;
+  onGenerateRecurringNow?: () => void;
 }
 
 const DEFAULT_SERVICE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -65,18 +73,34 @@ const DEFAULT_SERVICE_ICONS: Record<string, React.ComponentType<{ className?: st
 export const ServicesModule: React.FC<ServicesModuleProps> = ({
   homeId,
   utilities,
+  recurringTemplates = [],
   currentUserRole = 'owner',
   focusTarget,
   onAddUtility,
   onUpdateUtility,
   onToggleUtilityPayment,
   onDeleteUtility,
+  onAddRecurringTemplate,
+  onToggleRecurringTemplate,
+  onDeleteRecurringTemplate,
+  onGenerateRecurringNow,
 }) => {
   const isAdminOrOwner = currentUserRole === 'owner' || currentUserRole === 'admin';
   const [filterType, setFilterType] = useState<string>('all');
   const [highlightedUtilityId, setHighlightedUtilityId] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isTypeManagerOpen, setIsTypeManagerOpen] = useState(false);
+  const [isRecurringModalOpen, setIsRecurringModalOpen] = useState(false);
+  const [recForm, setRecForm] = useState({
+    title: '',
+    category: 'building_charge',
+    amount: 0,
+    dayOfMonth: 1,
+    provider: '',
+    billingId: '',
+    paymentId: '',
+    autoGenerate: true,
+  });
   const [utilityToDelete, setUtilityToDelete] = useState<UtilityService | null>(null);
   const [billToPay, setBillToPay] = useState<UtilityService | null>(null);
   const [receiptToPreview, setReceiptToPreview] = useState<UtilityService | null>(null);
@@ -482,6 +506,36 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
     setServiceTypes(getServiceTypesByHome(homeId));
   };
 
+  const billTemplates = recurringTemplates.filter((t) => t.kind === 'bill');
+
+  const handleSaveRecurringBill = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recForm.title.trim() || !onAddRecurringTemplate) return;
+    onAddRecurringTemplate({
+      homeId,
+      kind: 'bill',
+      title: recForm.title.trim(),
+      category: recForm.category || 'building_charge',
+      amount: Math.max(0, Number(recForm.amount) || 0),
+      dayOfMonth: Math.min(29, Math.max(1, Number(recForm.dayOfMonth) || 1)),
+      provider: recForm.provider.trim() || undefined,
+      billingId: recForm.billingId.trim() || undefined,
+      paymentId: recForm.paymentId.trim() || undefined,
+      isActive: true,
+      autoGenerate: recForm.autoGenerate,
+    });
+    setRecForm({
+      title: '',
+      category: 'building_charge',
+      amount: 0,
+      dayOfMonth: 1,
+      provider: '',
+      billingId: '',
+      paymentId: '',
+      autoGenerate: true,
+    });
+  };
+
   const unpaidList = utilities.filter((u) => u.paymentStatus !== 'paid');
   const unpaidTotal = unpaidList.reduce((sum, u) => sum + u.billAmount, 0);
 
@@ -511,9 +565,22 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onAddRecurringTemplate && (
+            <button
+              type="button"
+              onClick={() => setIsRecurringModalOpen(true)}
+              className="hy-card-muted flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--hy-text)] hover:border-[var(--hy-primary)] cursor-pointer transition-colors"
+              title="تعریف قبوض تکرارشونده ماهانه (شارژ، اینترنت، آب و برق)"
+            >
+              <Repeat className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+              <span>الگوهای ماهانه ({toPersianDigits(billTemplates.length)})</span>
+            </button>
+          )}
+
           {isAdminOrOwner && (
             <button
+              type="button"
               onClick={() => setIsTypeManagerOpen(true)}
               className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl cursor-pointer"
               title="تعریف و مدیریت انواع خدمات و انشعابات جدید"
@@ -524,6 +591,7 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
           )}
 
           <button
+            type="button"
             onClick={handleOpenAdd}
             className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
           >
@@ -554,7 +622,7 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
             <button
               type="button"
               onClick={playAlarmChime}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-semibold cursor-pointer"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--hy-surface)] border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-semibold cursor-pointer"
               title="پخش هشدار صوتی"
             >
               <Volume2 className="w-3.5 h-3.5" />
@@ -563,7 +631,7 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
             <button
               type="button"
               onClick={() => handleOpenPayModal(urgentDueBills[0])}
-              className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold cursor-pointer"
+              className="hy-btn-danger px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
             >
               پرداخت و ثبت رسید
             </button>
@@ -635,11 +703,11 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
             <div
               key={util.id}
               id={`hy-bill-${util.id}`}
-              className={`p-3.5 rounded-xl border bg-white shadow-xs flex flex-col justify-between gap-2.5 transition-all ${
+              className={`p-3.5 rounded-xl border bg-[var(--hy-surface)] shadow-xs flex flex-col justify-between gap-2.5 transition-all ${
                 highlightedUtilityId === util.id
                   ? 'border-[var(--hy-primary)] ring-2 ring-[var(--hy-primary)]/40 bg-amber-50/30'
                   : isPaid
-                    ? 'border-stone-300/80'
+                    ? 'border-[var(--hy-border)]'
                     : isNearDue
                       ? 'border-rose-300 ring-1 ring-rose-100'
                       : 'border-amber-300'
@@ -839,7 +907,7 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => setPayReceiptImage('')}
-                    className="absolute top-2 left-2 px-2 py-1 text-[10px] font-semibold bg-rose-600 text-white rounded-md cursor-pointer"
+                    className="hy-btn-danger absolute top-2 left-2 px-2 py-1 text-[10px] font-semibold rounded-md cursor-pointer"
                   >
                     حذف تصویر
                   </button>
@@ -871,17 +939,17 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setBillToPay(null)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
+                className="hy-btn-success flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>
@@ -1037,7 +1105,7 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
                   />
                 </label>
 
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-stone-800 bg-white border border-stone-300 hover:bg-stone-50 rounded-lg cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-[var(--hy-text)] bg-[var(--hy-surface)] border border-[var(--hy-border)] hover:bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
                   <span>آپلود تصویر بارکد / قبض</span>
                   <input
@@ -1056,27 +1124,27 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
                   value={rawBarcodeInput}
                   onChange={(e) => setRawBarcodeInput(e.target.value)}
                   placeholder="کد ۲۶ رقمی بارکد قبض (اختیاری)"
-                  className="grow px-3 py-1.5 text-xs font-mono border border-stone-300/80 rounded-lg bg-white text-left focus:outline-hidden focus:border-amber-700"
+                  className="hy-input grow px-3 py-1.5 text-xs font-mono rounded-lg text-left"
                 />
                 <button
                   type="button"
                   disabled={isScanningBarcode || !rawBarcodeInput.trim()}
                   onClick={() => scanBillBarcode({ rawBarcode: rawBarcodeInput })}
-                  className="px-3 py-1.5 text-[11px] font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg cursor-pointer disabled:opacity-50 shrink-0"
+                  className="hy-btn-soft px-3 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   خواندن بارکد
                 </button>
               </div>
 
               {barcodePreviewImage && (
-                <div className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-white border border-stone-200">
+                <div className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)]">
                   <div className="flex items-center gap-2 min-w-0">
                     <img
                       src={barcodePreviewImage}
                       alt="تصویر بارکد قبض"
-                      className="w-10 h-10 object-cover rounded border border-stone-200 shrink-0"
+                      className="w-10 h-10 object-cover rounded border border-[var(--hy-border)] shrink-0"
                     />
-                    <span className="text-[11px] text-stone-600 truncate">
+                    <span className="text-[11px] text-[var(--hy-text-muted)] truncate">
                       تصویر قبض بارگذاری و بررسی شد
                     </span>
                   </div>
@@ -1105,13 +1173,13 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   نوع خدمت یا انشعاب
                 </label>
                 <select
                   value={formData.serviceType}
                   onChange={(e) => setFormData({ ...formData, serviceType: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {serviceTypes.map((st) => (
                     <option key={st.id} value={st.id}>
@@ -1225,10 +1293,10 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
             </div>
 
             {/* Payment Status & Receipt Upload */}
-            <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-3">
+            <div className="p-3 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                     وضعیت پرداخت
                   </label>
                   <select
@@ -1239,7 +1307,7 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
                         paymentStatus: e.target.value as UtilityService['paymentStatus'],
                       })
                     }
-                    className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white"
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg"
                   >
                     <option value="unpaid">پرداخت‌نشده (هشدار سررسید)</option>
                     <option value="paid">قبلاً پرداخت شده</option>
@@ -1247,7 +1315,7 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                     شماره رسید / پیگیری (اختیاری)
                   </label>
                   <input
@@ -1258,14 +1326,14 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
                     placeholder={focusedField === 'receiptNum' ? '' : '9482018'}
                     value={formData.receiptNumber || ''}
                     onChange={(e) => setFormData({ ...formData, receiptNumber: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs font-mono border border-stone-200 rounded-lg bg-white text-left"
+                    className="hy-input w-full px-3 py-1.5 text-xs font-mono rounded-lg text-left"
                   />
                 </div>
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-stone-600">آپلود تصویر رسید یا برگه قبض:</span>
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-white border border-stone-200 hover:bg-stone-100 rounded-lg cursor-pointer">
+                <span className="text-[11px] text-[var(--hy-text-muted)]">آپلود تصویر رسید یا برگه قبض:</span>
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[var(--hy-text)] bg-[var(--hy-surface)] border border-[var(--hy-border)] hover:bg-[var(--hy-primary-soft)] rounded-lg cursor-pointer">
                   <Upload className="w-3 h-3" />
                   <span>{formData.receiptImage ? 'تصویر پیوست شد ✓' : 'انتخاب تصویر'}</span>
                   <input
@@ -1296,6 +1364,207 @@ export const ServicesModule: React.FC<ServicesModuleProps> = ({
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {/* Recurring Monthly Bills Manager Modal */}
+      {isRecurringModalOpen && (
+        <Modal
+          isOpen={true}
+          onClose={() => setIsRecurringModalOpen(false)}
+          title="الگوهای قبوض تکرارشونده ماهانه"
+          description="قبض‌های ثابت ماهانه (مثل شارژ ساختمان، اینترنت یا اشتراک ماهانه) را تعریف کنید تا سر موعد خودکار ایجاد شوند."
+          maxWidth="md"
+        >
+          <div className="space-y-4">
+            <form
+              onSubmit={handleSaveRecurringBill}
+              className="p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-3"
+            >
+              <div className="text-xs font-bold text-[var(--hy-text)]">افزودن الگوی قبض ماهانه جدید</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--hy-text-muted)] mb-1">
+                    عنوان قبض ماهانه *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="مثلاً: شارژ ساختمان، اینترنت فیبر..."
+                    value={recForm.title}
+                    onChange={(e) => setRecForm({ ...recForm, title: e.target.value })}
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--hy-text-muted)] mb-1">
+                    نوع خدمت
+                  </label>
+                  <select
+                    value={recForm.category}
+                    onChange={(e) => setRecForm({ ...recForm, category: e.target.value })}
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg cursor-pointer"
+                  >
+                    {serviceTypes.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="sm:col-span-2">
+                  <CurrencyInput
+                    label="مبلغ ثابت / برآوردی ماهانه"
+                    value={recForm.amount}
+                    onChange={(val) => setRecForm({ ...recForm, amount: val })}
+                    placeholder="۵۰۰,۰۰۰"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--hy-text-muted)] mb-1">
+                    روز صدور در ماه (۱ تا ۲۹)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={29}
+                    value={recForm.dayOfMonth}
+                    onChange={(e) =>
+                      setRecForm({
+                        ...recForm,
+                        dayOfMonth: Math.min(29, Math.max(1, Number(e.target.value) || 1)),
+                      })
+                    }
+                    className="hy-input w-full px-3 py-1.5 text-xs rounded-lg tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  placeholder="سازمان / مدیریت (اختیاری)"
+                  value={recForm.provider}
+                  onChange={(e) => setRecForm({ ...recForm, provider: e.target.value })}
+                  className="hy-input px-2.5 py-1.5 text-xs rounded-lg"
+                />
+                <input
+                  type="text"
+                  dir="ltr"
+                  placeholder="شناسه قبض (اختیاری)"
+                  value={recForm.billingId}
+                  onChange={(e) => setRecForm({ ...recForm, billingId: e.target.value })}
+                  className="hy-input px-2.5 py-1.5 text-xs rounded-lg font-mono text-left"
+                />
+                <input
+                  type="text"
+                  dir="ltr"
+                  placeholder="شناسه پرداخت (اختیاری)"
+                  value={recForm.paymentId}
+                  onChange={(e) => setRecForm({ ...recForm, paymentId: e.target.value })}
+                  className="hy-input px-2.5 py-1.5 text-xs rounded-lg font-mono text-left"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--hy-text-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recForm.autoGenerate}
+                    onChange={(e) => setRecForm({ ...recForm, autoGenerate: e.target.checked })}
+                    className="rounded"
+                  />
+                  <span>صدور خودکار در سررسید ماهانه</span>
+                </label>
+
+                <button
+                  type="submit"
+                  className="hy-btn-primary px-4 py-1.5 text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  + ذخیره الگوی قبض
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[var(--hy-text)]">
+                  الگوهای ثبت‌شده ({toPersianDigits(billTemplates.length)})
+                </span>
+                {onGenerateRecurringNow && billTemplates.some((t) => t.isActive) && (
+                  <button
+                    type="button"
+                    onClick={onGenerateRecurringNow}
+                    className="hy-btn-soft px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
+                  >
+                    تولید فوری قبوض این ماه
+                  </button>
+                )}
+              </div>
+
+              {billTemplates.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[var(--hy-text-subtle)] border border-dashed border-[var(--hy-border)] rounded-xl">
+                  هنوز الگوی قبض تکرارشونده‌ای ثبت نشده است.
+                </div>
+              ) : (
+                billTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface)] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-[var(--hy-text)] truncate">{tpl.title}</div>
+                      <div className="text-[11px] text-[var(--hy-text-muted)] tabular-nums mt-0.5">
+                        {formatCurrency(tpl.amount)} · هر ماه روز {toPersianDigits(tpl.dayOfMonth)}
+                        {tpl.lastGeneratedMonth ? ` · آخرین صدور: ${toPersianDigits(tpl.lastGeneratedMonth)}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onToggleRecurringTemplate && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleRecurringTemplate({ ...tpl, isActive: !tpl.isActive })
+                          }
+                          className={`px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${
+                            tpl.isActive
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] border border-[var(--hy-border)]'
+                          }`}
+                        >
+                          <Power className="w-3 h-3" />
+                          <span>{tpl.isActive ? 'فعال' : 'متوقف'}</span>
+                        </button>
+                      )}
+                      {onDeleteRecurringTemplate && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecurringTemplate(tpl.id)}
+                          className="p-1 text-[var(--hy-text-subtle)] hover:text-rose-600 rounded cursor-pointer"
+                          title="حذف الگو"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
+              <button
+                type="button"
+                onClick={() => setIsRecurringModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
+              >
+                بستن
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
 

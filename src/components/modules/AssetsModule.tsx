@@ -707,7 +707,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                   onFocus={() => setFocusedField('brand')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setFormData({ ...formData, brand: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
 
@@ -722,7 +722,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                   onFocus={() => setFocusedField('model')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
             </div>
@@ -735,7 +735,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 <select
                   value={formData.category}
                   onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
                     <option key={key} value={key}>
@@ -752,7 +752,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 <select
                   value={formData.room}
                   onChange={(e) => setFormData({ ...formData, room: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {rooms.map((room) => (
                     <option key={room} value={room}>
@@ -776,7 +776,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                   onFocus={() => setFocusedField('serialNumber')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg font-mono text-left placeholder:font-sans placeholder:text-right"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg font-mono text-left placeholder:font-sans placeholder:text-right"
                 />
               </div>
 
@@ -815,7 +815,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
               <select
                 value={formData.status}
                 onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
               >
                 <option value="active">فعال و سالم</option>
                 <option value="in_repair">در دست تعمیر / نیازمند سرویس</option>
@@ -842,7 +842,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 onBlur={() => setFocusedField(null)}
                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                 placeholder={focusedField === 'notes' ? '' : 'نکات سرویس یا شماره سرویس‌کار مجاز...'}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 

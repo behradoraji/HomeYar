@@ -113,7 +113,7 @@ export const SideNotificationPopup: React.FC<SideNotificationPopupProps> = ({
               href={typeof window !== 'undefined' ? window.location.href : '/'}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-900 text-white text-[10px] font-bold hover:bg-amber-800 transition-colors"
+              className="hy-btn-warning inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors"
             >
               <ExternalLink className="w-3 h-3" />
               <span>{isEn ? 'Open in Standalone Tab' : 'باز کردن در تب مستقل'}</span>

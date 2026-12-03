@@ -6,6 +6,7 @@ import {
   MaintenanceIssue,
   MonthlyBudget,
   NavigationModule,
+  RecurringTemplate,
   UserRole,
   UtilityService,
   VehicleServiceLog,
@@ -44,6 +45,7 @@ interface ForecastModuleProps {
   budget?: MonthlyBudget;
   installments: InstallmentPlan[];
   utilities: UtilityService[];
+  recurringTemplates?: RecurringTemplate[];
   vehicleLogs: VehicleServiceLog[];
   maintenanceIssues: MaintenanceIssue[];
   currentUserRole?: UserRole;
@@ -68,6 +70,7 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
   budget,
   installments,
   utilities,
+  recurringTemplates = [],
   vehicleLogs,
   maintenanceIssues,
   currentUserRole = 'owner',
@@ -88,9 +91,19 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
     [installments]
   );
 
-  const unpaidBillAmounts = useMemo(
-    () => utilities.filter((u) => u.paymentStatus !== 'paid').map((u) => u.billAmount || 0),
+  const unpaidBills = useMemo(
+    () => utilities.filter((u) => u.paymentStatus !== 'paid'),
     [utilities]
+  );
+
+  const unpaidBillAmounts = useMemo(
+    () => unpaidBills.map((u) => u.billAmount || 0),
+    [unpaidBills]
+  );
+
+  const unpaidBillTitles = useMemo(
+    () => unpaidBills.map((u) => u.title),
+    [unpaidBills]
   );
 
   const vehicleLogCosts = useMemo(
@@ -112,6 +125,8 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
         transactions,
         installmentAmounts: activeInstallmentAmounts,
         unpaidBillAmounts,
+        unpaidBillTitles,
+        recurringTemplates,
         vehicleLogCosts,
         windowSize: smaWindow,
         language,
@@ -120,6 +135,8 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
       transactions,
       activeInstallmentAmounts,
       unpaidBillAmounts,
+      unpaidBillTitles,
+      recurringTemplates,
       vehicleLogCosts,
       smaWindow,
       language,
@@ -238,15 +255,17 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
 
         <div className="hy-card p-4 rounded-2xl space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--hy-text-muted)]">
-            <span>قبوض و تعمیرات پیش‌رو</span>
+            <span>قبوض، تکرارشونده و تعمیرات</span>
             <Zap className="w-4 h-4 text-amber-600" />
           </div>
           <div className="text-lg font-extrabold text-[var(--hy-text)] tabular-nums">
-            {formatCurrency(forecast.unpaidBillsTotal + pendingMaintenanceEstimate)}
+            {formatCurrency(
+              forecast.unpaidBillsTotal + forecast.recurringMonthlyTotal + pendingMaintenanceEstimate
+            )}
           </div>
           <div className="text-[11px] text-[var(--hy-text-subtle)] tabular-nums">
-            قبوض: {formatCurrency(forecast.unpaidBillsTotal)} · تعمیرات:{' '}
-            {formatCurrency(pendingMaintenanceEstimate)}
+            تکرارشونده: {formatCurrency(forecast.recurringMonthlyTotal)} · قبوض:{' '}
+            {formatCurrency(forecast.unpaidBillsTotal)}
           </div>
         </div>
       </div>
@@ -462,6 +481,12 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
                 <span className="text-[var(--hy-text-muted)]">قبوض و تعمیرات جاری</span>
                 <span className="font-semibold text-[var(--hy-text)] tabular-nums">
                   {formatCurrency(forecast.unpaidBillsTotal + pendingMaintenanceEstimate)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--hy-text-muted)]">الگوهای تکرارشونده ماهانه</span>
+                <span className="font-semibold text-[var(--hy-text)] tabular-nums">
+                  {formatCurrency(forecast.recurringMonthlyTotal)}
                 </span>
               </div>
               <div className="flex items-center justify-between">

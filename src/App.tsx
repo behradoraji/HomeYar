@@ -32,6 +32,7 @@ import {
   ThemeMode,
   CustomThemeOverrides,
   NotificationSettings,
+  RecurringTemplate,
 } from './types';
 import { WifiOff } from 'lucide-react';
 import {
@@ -114,6 +115,7 @@ import {
   clearNotifications,
   reassignShoppingRecipient,
   resetAllDemoData,
+  resolveAdminEmailForWipe,
   getAuthSession,
   logoutAccount,
   getAppLanguage,
@@ -128,6 +130,13 @@ import {
   setNotificationSettings,
   isOnboardingDismissed,
   setOnboardingDismissed,
+  getRecurringTemplatesByHome,
+  addRecurringTemplate,
+  updateRecurringTemplate,
+  deleteRecurringTemplate,
+  processDueRecurringTemplates,
+  syncVehicleAndDocumentAlerts,
+  pullServerSyncBundle,
 } from './services/storageService';
 import { getDaysUntilPersianDate } from './utils/persianDate';
 import { toPersianDigits } from './utils/formatters';
@@ -152,7 +161,8 @@ import {
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { CreateHomeModal } from './components/common/CreateHomeModal';
-import { ConfirmDialog } from './components/common/ConfirmDialog';
+import { EditAccountModal } from './components/common/EditAccountModal';
+import { DataWipeVerifyModal } from './components/common/DataWipeVerifyModal';
 import { OfflineSyncModal } from './components/common/OfflineSyncModal';
 import { AuthGate } from './components/common/AuthGate';
 import { SideNotificationPopup } from './components/common/SideNotificationPopup';
@@ -203,6 +213,7 @@ export default function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isCreateHomeModalOpen, setIsCreateHomeModalOpen] = useState(false);
   const [editingHome, setEditingHome] = useState<Home | null>(null);
+  const [isEditAccountModalOpen, setIsEditAccountModalOpen] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [onboardingDismissed, setOnboardingDismissedState] = useState<boolean>(() =>
@@ -234,6 +245,7 @@ export default function App() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [vehicleLogs, setVehicleLogs] = useState<VehicleServiceLog[]>([]);
   const [calendarNotes, setCalendarNotes] = useState<CalendarNote[]>([]);
+  const [recurringTemplates, setRecurringTemplates] = useState<RecurringTemplate[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [popupNotifications, setPopupNotifications] = useState<AppNotification[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -287,6 +299,7 @@ export default function App() {
       setVehicles([]);
       setVehicleLogs([]);
       setCalendarNotes([]);
+      setRecurringTemplates([]);
       setNotifications([]);
       return;
     }
@@ -318,6 +331,7 @@ export default function App() {
       setVehicles(getVehiclesByHome(active.id));
       setVehicleLogs(getVehicleLogsByHome(active.id));
       setCalendarNotes(getCalendarNotesByHome(active.id));
+      setRecurringTemplates(getRecurringTemplatesByHome(active.id));
       setNotifications(getNotificationsByHome(active.id));
     } else {
       setAssets([]);
@@ -336,6 +350,7 @@ export default function App() {
       setVehicles([]);
       setVehicleLogs([]);
       setCalendarNotes([]);
+      setRecurringTemplates([]);
       setNotifications([]);
     }
   };
@@ -535,10 +550,10 @@ export default function App() {
     }
 
     let sse: EventSource | null = null;
-    if (typeof window !== 'undefined' && 'EventSource' in window) {
+    if (typeof window !== 'undefined' && 'EventSource' in window && authSession.token) {
       try {
         sse = new EventSource(
-          `/api/notifications/stream?homeId=${encodeURIComponent(currentHome.id)}`
+          `/api/notifications/stream?homeId=${encodeURIComponent(currentHome.id)}&token=${encodeURIComponent(authSession.token)}`
         );
         sse.addEventListener('notification', (ev) => {
           try {
@@ -550,6 +565,23 @@ export default function App() {
             }
           } catch {
             // Ignore malformed SSE payload
+          }
+        });
+        sse.addEventListener('home_sync', (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as {
+              homeId?: string;
+              updatedByUserId?: string;
+            };
+            if (
+              payload?.homeId === currentHome.id &&
+              payload.updatedByUserId &&
+              payload.updatedByUserId !== authSession.userId
+            ) {
+              void pullServerSyncBundle();
+            }
+          } catch {
+            // Ignore malformed home_sync payload
           }
         });
       } catch {
@@ -618,7 +650,7 @@ export default function App() {
       if (sse) sse.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isInitialized, authSession?.userId, authSession?.name, currentHome?.id, familyMembers]);
+  }, [isInitialized, authSession?.userId, authSession?.name, authSession?.token, currentHome?.id, familyMembers]);
 
   // Reset known notification IDs on home or user switch
   useEffect(() => {
@@ -690,6 +722,15 @@ export default function App() {
         type: 'warranty_alert',
       });
     }
+
+    const recRes = processDueRecurringTemplates(currentHome.id);
+    if (recRes.generatedBills > 0 || recRes.generatedExpenses > 0) {
+      loadActiveHomeData();
+      showToast(
+        `${toPersianDigits(recRes.generatedBills + recRes.generatedExpenses)} مورد هزینه/قبض تکرارشونده ماه جاری به‌صورت خودکار ایجاد شد.`
+      );
+    }
+    syncVehicleAndDocumentAlerts(currentHome.id);
   }, [isInitialized, currentHome, utilities, tasks, schedules, assets, familyMembers]);
 
   const handleSelectHome = (homeId: string) => {
@@ -702,6 +743,11 @@ export default function App() {
     resetAllDemoData();
     loadActiveHomeData();
     setIsResetConfirmOpen(false);
+    showToast(
+      language === 'en'
+        ? 'All data cleared after email verification.'
+        : 'تمامی داده‌ها پس از تایید ایمیل پاک‌سازی و پنل با موفقیت بازنشانی شد.'
+    );
   };
 
   const handleChangeLanguage = (nextLang: AppLanguage) => {
@@ -953,6 +999,7 @@ export default function App() {
             setActiveModule('family');
             setOpenInviteModalSignal((n) => n + 1);
           }}
+          onOpenEditAccount={() => setIsEditAccountModalOpen(true)}
         />
 
         {/* In-App Toast Alert for Task Completion */}
@@ -964,13 +1011,13 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.96 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed top-18 left-1/2 -translate-x-1/2 z-50 bg-stone-900 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 text-xs border border-stone-700"
+              className="hy-toast fixed top-18 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 text-xs"
             >
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
               <span>{toastMessage}</span>
               <button
                 onClick={() => setToastMessage(null)}
-                className="mr-2 text-stone-400 hover:text-white font-bold cursor-pointer"
+                className="mr-2 opacity-75 hover:opacity-100 font-bold cursor-pointer"
               >
                 ×
               </button>
@@ -1001,6 +1048,7 @@ export default function App() {
               schedules={schedules}
               installments={installments}
               vehicles={vehicles}
+              documents={documents}
               calendarNotes={calendarNotes}
               authSession={authSession}
               currentMemberId={activeMember?.id}
@@ -1122,6 +1170,7 @@ export default function App() {
               familyMembers={familyMembers}
               assets={assets}
               installments={installments}
+              recurringTemplates={recurringTemplates}
               currentUserRole={effectiveUserRole}
               onAddTransaction={(trx) => addTransaction(trx)}
               onUpdateTransaction={(trx) => {
@@ -1132,6 +1181,22 @@ export default function App() {
               onUpdateBudget={(bgt) => {
                 updateBudget(bgt);
                 showToast('سقف بودجه ماهانه ذخیره شد.');
+              }}
+              onAddRecurringTemplate={(tpl) => {
+                addRecurringTemplate(tpl);
+                showToast(`الگوی تکرارشونده «${tpl.title}» ثبت شد.`);
+              }}
+              onToggleRecurringTemplate={(tpl) => updateRecurringTemplate(tpl)}
+              onDeleteRecurringTemplate={(id) => deleteRecurringTemplate(id)}
+              onGenerateRecurringNow={() => {
+                const res = processDueRecurringTemplates(currentHome.id, { forceCurrentMonth: true });
+                loadActiveHomeData();
+                const total = res.generatedBills + res.generatedExpenses;
+                showToast(
+                  total > 0
+                    ? `${toPersianDigits(total)} مورد هزینه/قبض ماه جاری از الگوهای فعال تولید شد.`
+                    : 'تمامی الگوهای فعال این ماه قبلاً تولید شده‌اند.'
+                );
               }}
             />
           )}
@@ -1176,6 +1241,7 @@ export default function App() {
               budget={budget}
               installments={installments}
               utilities={utilities}
+              recurringTemplates={recurringTemplates}
               vehicleLogs={vehicleLogs}
               maintenanceIssues={maintenanceIssues}
               currentUserRole={effectiveUserRole}
@@ -1386,6 +1452,7 @@ export default function App() {
             <ServicesModule
               homeId={currentHome.id}
               utilities={utilities}
+              recurringTemplates={recurringTemplates}
               currentUserRole={effectiveUserRole}
               focusTarget={deepLinkTarget}
               onAddUtility={(service) => addUtilityService(service)}
@@ -1398,6 +1465,22 @@ export default function App() {
                 showToast('وضعیت پرداخت قبض به‌روزرسانی شد.');
               }}
               onDeleteUtility={(id) => deleteUtilityService(id)}
+              onAddRecurringTemplate={(tpl) => {
+                addRecurringTemplate(tpl);
+                showToast(`الگوی قبض تکرارشونده «${tpl.title}» ثبت شد.`);
+              }}
+              onToggleRecurringTemplate={(tpl) => updateRecurringTemplate(tpl)}
+              onDeleteRecurringTemplate={(id) => deleteRecurringTemplate(id)}
+              onGenerateRecurringNow={() => {
+                const res = processDueRecurringTemplates(currentHome.id, { forceCurrentMonth: true });
+                loadActiveHomeData();
+                const total = res.generatedBills + res.generatedExpenses;
+                showToast(
+                  total > 0
+                    ? `${toPersianDigits(total)} قبض/هزینه ماه جاری از الگوهای فعال تولید شد.`
+                    : 'تمامی الگوهای فعال این ماه قبلاً تولید شده‌اند.'
+                );
+              }}
             />
           )}
 
@@ -1476,6 +1559,7 @@ export default function App() {
               vehicleLogs={vehicleLogs}
               documents={documents}
               reminders={reminders}
+              recurringTemplates={recurringTemplates}
               familyMembers={familyMembers}
               currentMemberId={activeMember?.id}
               currentUserName={activeUserDisplayName}
@@ -1503,6 +1587,22 @@ export default function App() {
               onAddMaintenanceIssue={(issue) => {
                 addMaintenanceIssue(issue);
                 showToast(`گزارش خرابی «${issue.title}» ثبت شد.`);
+              }}
+              onUpdateBudget={(bgt) => {
+                updateBudget(bgt);
+                showToast('سقف بودجه ماهانه ذخیره شد.');
+              }}
+              onAddRecurringTemplate={(tpl) => {
+                addRecurringTemplate(tpl);
+                showToast(`الگوی تکرارشونده «${tpl.title}» ثبت شد.`);
+              }}
+              onAddCalendarNote={(note) => {
+                addCalendarNote({
+                  homeId: currentHome.id,
+                  ...note,
+                  authorName: activeUserDisplayName,
+                });
+                showToast('یادداشت در تقویم ذخیره شد.');
               }}
               onNavigate={navigateToModule}
             />
@@ -1552,6 +1652,15 @@ export default function App() {
               assets={assets}
               onOpenSyncModal={() => setIsSyncModalOpen(true)}
               onOpenResetConfirm={() => setIsResetConfirmOpen(true)}
+              onBackupRestored={() => {
+                checkedDueHomeIdsRef.current.clear();
+                loadActiveHomeData();
+                setLanguageState(getAppLanguage());
+                setPanelThemeState(getAppTheme());
+                setThemeModeState(getAppThemeMode());
+                setCustomThemeState(getCustomThemeOverrides());
+                setNotificationSettingsState(getNotificationSettings());
+              }}
               onShowToast={showToast}
             />
           )}
@@ -1583,15 +1692,32 @@ export default function App() {
         }}
       />
 
+      <EditAccountModal
+        isOpen={isEditAccountModalOpen}
+        onClose={() => setIsEditAccountModalOpen(false)}
+        authSession={authSession}
+        activeMember={activeMember}
+        language={language}
+        onUpdated={(updatedSession) => {
+          setAuthSession(updatedSession);
+          loadActiveHomeData(updatedSession);
+          showToast(
+            language === 'en'
+              ? 'User account updated successfully.'
+              : 'اطلاعات حساب کاربری با موفقیت به‌روزرسانی شد.'
+          );
+        }}
+      />
+
       {isResetConfirmOpen && (
-        <ConfirmDialog
+        <DataWipeVerifyModal
           isOpen={true}
+          language={language}
+          adminEmail={resolveAdminEmailForWipe(familyMembers, activeMember)}
+          adminName={activeUserDisplayName}
           onClose={() => setIsResetConfirmOpen(false)}
-          onConfirm={handleResetData}
-          title="پاک‌سازی کامل داده‌ها و شروع مجدد"
-          message="آیا مطمئن هستید؟ تمامی اموال، تراکنش‌های مالی، وظایف، لیست خرید، انبارک‌ها، قبوض و نوتیفیکیشن‌ها به‌طور کامل حذف شده و یک خانه خالی و تمیز برای شروع مجدد ساخته می‌شود."
-          confirmLabel="بله، همه داده‌ها پاک شود"
-          danger={true}
+          onConfirmedWipe={handleResetData}
+          onGoToFamily={() => navigateToModule('family')}
         />
       )}
 

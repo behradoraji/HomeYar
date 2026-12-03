@@ -23,6 +23,7 @@ import {
   UserCheck,
   Users,
   Shield,
+  AlertCircle,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -38,6 +39,7 @@ import {
   findUserForMember,
   getAppLanguage,
   containsNonEnglishCharacters,
+  isValidEmailAddress,
 } from '../../services/storageService';
 import { buildMessengerLinks, copyMessengerText } from '../../utils/messengers';
 
@@ -231,11 +233,14 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
     avatar: '👩‍💼',
   });
 
+  const [memberFormError, setMemberFormError] = useState('');
+
   // Direct Account Registration Form State
   const [directRegForm, setDirectRegForm] = useState<{
     name: string;
     username: string;
-    contact: string;
+    email: string;
+    phone: string;
     password: string;
     relation: string;
     role: UserRole;
@@ -244,7 +249,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
   }>({
     name: '',
     username: '',
-    contact: '',
+    email: '',
+    phone: '',
     password: '',
     relation: 'همسر',
     role: 'member',
@@ -295,12 +301,14 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
     setEditingMember(null);
     setInviteModalTab(defaultTab);
     setDirectRegError('');
+    setMemberFormError('');
     setDirectRegSuccess(null);
     setShowDirectPassword(false);
     setDirectRegForm({
       name: '',
       username: '',
-      contact: '',
+      email: '',
+      phone: '',
       password: '',
       relation: 'همسر',
       role: 'member',
@@ -318,13 +326,14 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
     setIsInviteModalOpen(true);
   };
 
-  const handleOpenEditMember = (member: FamilyMember) => {
+  const handleOpenEditMember = (member: FamilyMember, overrideRole?: UserRole, initialError?: string) => {
     setEditingMember(member);
     setInviteModalTab('roster');
+    setMemberFormError(initialError || '');
     setMemberForm({
       name: member.name,
       relation: member.relation,
-      role: member.role,
+      role: overrideRole || member.role,
       email: member.email,
       phone: member.phone,
       avatar: member.avatar || '👩‍💼',
@@ -354,8 +363,20 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
       return;
     }
 
-    const contactClean = directRegForm.contact.trim();
-    const isEmail = contactClean.includes('@');
+    const emailClean = directRegForm.email.trim().toLowerCase();
+    const phoneClean = directRegForm.phone.trim();
+    const isAdminRole = directRegForm.role === 'admin' || directRegForm.role === 'owner';
+
+    if (isAdminRole && (!emailClean || !isValidEmailAddress(emailClean))) {
+      setDirectRegError(
+        'برای ایجاد حساب کاربری با نقش «مدیر خانواده»، وارد کردن یک آدرس ایمیل معتبر الزامی است.'
+      );
+      return;
+    }
+    if (emailClean && !isValidEmailAddress(emailClean)) {
+      setDirectRegError('فرمت آدرس ایمیل وارد شده معتبر نیست.');
+      return;
+    }
 
     setDirectRegLoading(true);
     try {
@@ -363,8 +384,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
         homeId,
         name: directRegForm.name,
         username: directRegForm.username,
-        phone: !isEmail && contactClean ? contactClean : undefined,
-        email: isEmail ? contactClean : undefined,
+        phone: phoneClean || undefined,
+        email: emailClean || undefined,
         password: directRegForm.password,
         relation: directRegForm.relation || 'عضو خانواده',
         role: directRegForm.role,
@@ -380,7 +401,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
       setDirectRegForm({
         name: '',
         username: '',
-        contact: '',
+        email: '',
+        phone: '',
         password: '',
         relation: 'همسر',
         role: 'member',
@@ -507,16 +529,32 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
   const handleInviteOrUpdateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!memberForm.name) return;
+    setMemberFormError('');
+    if (!memberForm.name?.trim()) return;
+
+    const targetRole = (memberForm.role as UserRole) || editingMember?.role || 'member';
+    const cleanEmail = (memberForm.email || '').trim().toLowerCase();
+    const isAdminRole = targetRole === 'admin' || targetRole === 'owner';
+
+    if (isAdminRole && (!cleanEmail || !isValidEmailAddress(cleanEmail))) {
+      setMemberFormError(
+        'برای نقش «مدیر خانواده» یا «مالک اصلی»، وارد کردن یک آدرس ایمیل معتبر الزامی است.'
+      );
+      return;
+    }
+    if (cleanEmail && !isValidEmailAddress(cleanEmail)) {
+      setMemberFormError('فرمت آدرس ایمیل وارد شده معتبر نیست.');
+      return;
+    }
 
     if (editingMember) {
       onUpdateMember({
         ...editingMember,
         name: memberForm.name.trim(),
         relation: memberForm.relation?.trim() || editingMember.relation,
-        role: (memberForm.role as UserRole) || editingMember.role,
-        email: memberForm.email || '',
-        phone: memberForm.phone || '',
+        role: targetRole,
+        email: cleanEmail,
+        phone: (memberForm.phone || '').trim(),
         avatar: memberForm.avatar || editingMember.avatar,
       });
     } else {
@@ -524,9 +562,9 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
         homeId,
         name: memberForm.name.trim(),
         relation: memberForm.relation?.trim() || 'عضو خانواده',
-        role: (memberForm.role as UserRole) || 'member',
-        email: memberForm.email || '',
-        phone: memberForm.phone || '',
+        role: targetRole,
+        email: cleanEmail,
+        phone: (memberForm.phone || '').trim(),
         avatar: memberForm.avatar || '👩‍💼',
         joinedDate: getTodayPersian().str,
       });
@@ -534,6 +572,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
     setIsInviteModalOpen(false);
     setEditingMember(null);
+    setMemberFormError('');
     setMemberForm({
       name: '',
       relation: 'همسر',
@@ -834,6 +873,25 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 </div>
               </div>
 
+              {(member.role === 'owner' || member.role === 'admin') &&
+                !isValidEmailAddress(member.email || '') && (
+                  <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-900">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span className="truncate">برای دسترسی مدیر/مالک ثبت ایمیل معتبر الزامی است.</span>
+                    </span>
+                    {(isAdminOrOwner || isCurrentUserMember) && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditMember(member)}
+                        className="font-bold text-amber-950 underline shrink-0 cursor-pointer"
+                      >
+                        ثبت ایمیل
+                      </button>
+                    )}
+                  </div>
+                )}
+
               {/* Footer Controls */}
               <div className="pt-3 border-t border-stone-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-1.5">
@@ -841,9 +899,21 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   <select
                     value={member.role}
                     disabled={!isAdminOrOwner}
-                    onChange={(e) =>
-                      onUpdateMember({ ...member, role: e.target.value as UserRole })
-                    }
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      if (
+                        (nextRole === 'admin' || nextRole === 'owner') &&
+                        !isValidEmailAddress(member.email || '')
+                      ) {
+                        handleOpenEditMember(
+                          member,
+                          nextRole,
+                          'برای ارتقای دسترسی این عضو به «مدیر» یا «مالک»، ابتدا یک آدرس ایمیل معتبر برای او ثبت کنید.'
+                        );
+                        return;
+                      }
+                      onUpdateMember({ ...member, role: nextRole });
+                    }}
                     className="px-2 py-1 text-[11px] border border-stone-200 rounded-lg bg-stone-50 text-stone-700 cursor-pointer disabled:opacity-60"
                   >
                     <option value="owner">مالک اصلی</option>
@@ -1000,6 +1070,11 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       <option value="member">عضو خانواده (دسترسی انجام وظایف و خریدها)</option>
                       <option value="guest">مهمان (مشاهده محدود)</option>
                     </select>
+                    {inviteLinkForm.role === 'admin' && (
+                      <p className="text-[11px] text-amber-800 mt-1">
+                        کاربر دعوت‌شده با دسترسی مدیر، هنگام ثبت‌نام ملزم به وارد کردن آدرس ایمیل معتبر خواهد بود.
+                      </p>
+                    )}
                   </div>
 
                   <button
@@ -1021,13 +1096,13 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                           برای: {latestInvite.invitedName || latestInvite.relation || 'عضو جدید'}
                         </span>
                       </div>
-                      <span className="font-mono font-extrabold text-emerald-800 bg-white px-2.5 py-1 rounded-md border border-emerald-200 text-[11px]" dir="ltr">
+                      <span className="font-mono font-extrabold text-emerald-800 bg-[var(--hy-surface)] px-2.5 py-1 rounded-md border border-emerald-200 text-[11px]" dir="ltr">
                         {latestInvite.code}
                       </span>
                     </div>
 
                     <div
-                      className="p-2 rounded-lg bg-white border border-emerald-100 text-[11px] font-mono text-stone-600 break-all"
+                      className="p-2 rounded-lg bg-[var(--hy-surface)] border border-emerald-200 text-[11px] font-mono text-[var(--hy-text-muted)] break-all"
                       dir="ltr"
                     >
                       {getInviteUrl(latestInvite.code)}
@@ -1037,7 +1112,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCopyInvite('code', latestInvite)}
-                        className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-900 font-semibold hover:bg-emerald-100 cursor-pointer"
+                        className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[var(--hy-surface)] border border-emerald-200 text-emerald-900 font-semibold hover:bg-emerald-100 cursor-pointer"
                       >
                         <Copy className="w-3.5 h-3.5" />
                         <span>{inviteCopied === 'code' ? 'کد کپی شد ✓' : 'کپی کد دعوت'}</span>
@@ -1045,7 +1120,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCopyInvite('link', latestInvite)}
-                        className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800 cursor-pointer"
+                        className="hy-btn-success flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-semibold cursor-pointer"
                       >
                         <Link2 className="w-3.5 h-3.5" />
                         <span>{inviteCopied === 'link' ? 'لینک کپی شد ✓' : 'کپی لینک دعوت'}</span>
@@ -1199,8 +1274,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                         onClick={() => setDirectRegForm({ ...directRegForm, avatar: sticker })}
                         className={`w-8 h-8 text-base rounded-lg flex items-center justify-center transition-all cursor-pointer ${
                           directRegForm.avatar === sticker
-                            ? 'bg-white border-2 border-amber-800 shadow-xs'
-                            : 'hover:bg-white/80'
+                            ? 'bg-[var(--hy-surface)] border-2 border-[var(--hy-primary)] shadow-xs'
+                            : 'hover:bg-[var(--hy-surface)]/80'
                         }`}
                       >
                         {sticker}
@@ -1304,38 +1379,78 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-stone-700 mb-1">
-                      شماره تماس یا ایمیل (اختیاری)
-                    </label>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      onFocus={() => setFocusedField('dirContact')}
-                      onBlur={() => setFocusedField(null)}
-                      placeholder={focusedField === 'dirContact' ? '' : '0912...'}
-                      value={directRegForm.contact}
-                      onChange={(e) =>
-                        setDirectRegForm({ ...directRegForm, contact: e.target.value })
-                      }
-                      className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg text-left"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
                       نقش دسترسی
                     </label>
                     <select
                       value={directRegForm.role}
-                      onChange={(e) =>
-                        setDirectRegForm({ ...directRegForm, role: e.target.value as UserRole })
-                      }
-                      className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                      onChange={(e) => {
+                        setDirectRegError('');
+                        setDirectRegForm({ ...directRegForm, role: e.target.value as UserRole });
+                      }}
+                      className="hy-input w-full px-3 py-2 text-xs rounded-lg cursor-pointer"
                     >
                       <option value="admin">مدیر خانواده</option>
                       <option value="member">عضو خانواده</option>
                       <option value="guest">مهمان</option>
                     </select>
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      شماره تماس (اختیاری)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      onFocus={() => setFocusedField('dirPhone')}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder={focusedField === 'dirPhone' ? '' : '09123456789'}
+                      value={directRegForm.phone}
+                      onChange={(e) =>
+                        setDirectRegForm({ ...directRegForm, phone: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    {directRegForm.role === 'admin' || directRegForm.role === 'owner' ? (
+                      <>
+                        ایمیل مدیر <span className="text-rose-500">*</span>{' '}
+                        <span className="text-[11px] font-normal text-amber-800">
+                          (الزامی برای نقش مدیر)
+                        </span>
+                      </>
+                    ) : (
+                      'ایمیل (اختیاری)'
+                    )}
+                  </label>
+                  <input
+                    type="email"
+                    required={directRegForm.role === 'admin' || directRegForm.role === 'owner'}
+                    dir="ltr"
+                    onFocus={() => setFocusedField('dirEmail')}
+                    onBlur={() => setFocusedField(null)}
+                    placeholder={focusedField === 'dirEmail' ? '' : 'admin@gmail.com'}
+                    value={directRegForm.email}
+                    onChange={(e) => {
+                      setDirectRegError('');
+                      setDirectRegForm({ ...directRegForm, email: e.target.value });
+                    }}
+                    className={`w-full px-3 py-2 text-sm border rounded-lg text-left ${
+                      (directRegForm.role === 'admin' || directRegForm.role === 'owner') &&
+                      !isValidEmailAddress(directRegForm.email)
+                        ? 'border-amber-400 bg-amber-50/30'
+                        : 'border-stone-200'
+                    }`}
+                  />
+                  {(directRegForm.role === 'admin' || directRegForm.role === 'owner') && (
+                    <p className="text-[11px] text-stone-500 mt-1">
+                      برای ارسال کد تایید امنیتی (پاک‌سازی داده‌ها و بازیابی رمز) ثبت ایمیل برای مدیر الزامی است.
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-100">
@@ -1357,6 +1472,12 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
               </form>
             ) : (
               <form onSubmit={handleInviteOrUpdateSubmit} className="space-y-4">
+                {memberFormError && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                    <span>{memberFormError}</span>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     تصویر یا آواتار عضو خانواده
@@ -1407,8 +1528,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                         onClick={() => setMemberForm({ ...memberForm, avatar: sticker })}
                         className={`w-9 h-9 text-lg rounded-lg flex items-center justify-center transition-all cursor-pointer ${
                           memberForm.avatar === sticker
-                            ? 'bg-white border-2 border-amber-800 shadow-xs scale-105'
-                            : 'hover:bg-white/80'
+                            ? 'bg-[var(--hy-surface)] border-2 border-[var(--hy-primary)] shadow-xs scale-105'
+                            : 'hover:bg-[var(--hy-surface)]/80'
                         }`}
                       >
                         {sticker}
@@ -1418,7 +1539,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                     نام و نام خانوادگی <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -1430,10 +1551,10 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                     placeholder={focusedField === 'memName' ? '' : 'سهراب رضایی'}
                     value={memberForm.name || ''}
                     onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400 disabled:bg-stone-100 disabled:text-stone-500"
+                    className="hy-input w-full px-3.5 py-2 text-sm rounded-lg disabled:opacity-60"
                   />
                   {editingMember && !isAdminOrOwner && (
-                    <p className="text-[11px] text-stone-500 mt-1">
+                    <p className="text-[11px] text-[var(--hy-text-muted)] mt-1">
                       تغییر نام و نقش دسترسی فقط توسط مدیر خانه امکان‌پذیر است؛ می‌توانید تصویر آواتار و اطلاعات تماس خود را ویرایش کنید.
                     </p>
                   )}
@@ -1449,16 +1570,17 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                       نقش و سطح دسترسی
                     </label>
                     <select
                       value={memberForm.role}
                       disabled={Boolean(!isAdminOrOwner)}
-                      onChange={(e) =>
-                        setMemberForm({ ...memberForm, role: e.target.value as UserRole })
-                      }
-                      className="w-full px-3.5 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer disabled:bg-stone-100 disabled:text-stone-500"
+                      onChange={(e) => {
+                        setMemberFormError('');
+                        setMemberForm({ ...memberForm, role: e.target.value as UserRole });
+                      }}
+                      className="hy-input w-full px-3.5 py-2 text-xs rounded-lg cursor-pointer disabled:opacity-60"
                     >
                       {editingMember?.role === 'owner' && <option value="owner">مالک اصلی</option>}
                       <option value="admin">مدیر خانواده</option>
@@ -1487,17 +1609,35 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold text-stone-700 mb-1">
-                      ایمیل (اختیاری)
+                      {memberForm.role === 'admin' || memberForm.role === 'owner' ? (
+                        <>
+                          ایمیل <span className="text-rose-500">*</span>{' '}
+                          <span className="text-[10px] font-normal text-amber-800">
+                            (الزامی برای مدیر/مالک)
+                          </span>
+                        </>
+                      ) : (
+                        'ایمیل (اختیاری)'
+                      )}
                     </label>
                     <input
                       type="email"
+                      required={memberForm.role === 'admin' || memberForm.role === 'owner'}
                       dir="ltr"
                       onFocus={() => setFocusedField('memEmail')}
                       onBlur={() => setFocusedField(null)}
                       placeholder={focusedField === 'memEmail' ? '' : 'name@example.com'}
                       value={memberForm.email || ''}
-                      onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
-                      className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                      onChange={(e) => {
+                        setMemberFormError('');
+                        setMemberForm({ ...memberForm, email: e.target.value });
+                      }}
+                      className={`w-full px-3.5 py-2 text-sm border rounded-lg text-left ${
+                        (memberForm.role === 'admin' || memberForm.role === 'owner') &&
+                        !isValidEmailAddress(memberForm.email || '')
+                          ? 'border-amber-400 bg-amber-50/30'
+                          : 'border-stone-200'
+                      }`}
                     />
                   </div>
                 </div>

@@ -23,6 +23,14 @@ import {
   getCloudSyncState,
   subscribeToCloudSync,
 } from '../../services/firebaseSyncService';
+import {
+  getAuthSession,
+  getServerSyncStatus,
+  subscribeToServerSync,
+  pullServerSyncBundle,
+  pushServerSyncBundle,
+  ServerSyncStatus,
+} from '../../services/storageService';
 import { signInWithGoogleFirebase } from '../../firebase';
 import { toPersianDigits } from '../../utils/formatters';
 
@@ -38,29 +46,37 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   snapshot,
 }) => {
   const [cloud, setCloud] = useState<CloudSyncState>(() => getCloudSyncState());
+  const [serverSync, setServerSync] = useState<ServerSyncStatus>(() => getServerSyncStatus());
+  const authSession = getAuthSession();
 
   useEffect(() => {
     if (!isOpen) return;
-    return subscribeToCloudSync(setCloud);
+    const unsubCloud = subscribeToCloudSync(setCloud);
+    const unsubServer = subscribeToServerSync(setServerSync);
+    return () => {
+      unsubCloud();
+      unsubServer();
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
 
   const syncedCount = snapshot.queue.filter((q) => q.status === 'synced').length;
+  const hasServerSyncSession = !cloud.firebaseUid && Boolean(authSession?.token);
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="حافظه آفلاین و همگام‌سازی ابری (وب و اندروید)"
-      description="مشاهده وضعیت همگام‌سازی ابری Firebase، حافظه آفلاین و صف تغییرات در انتظار"
+      title="حافظه آفلاین و همگام‌سازی بین دستگاه‌ها"
+      description="وضعیت همگام‌سازی ابری، اتصال بین دستگاه‌های کاربران عادی و صف تغییرات آفلاین"
       maxWidth="md"
     >
       <div className="space-y-4">
-        {/* Shared Web + Android Cloud Sync Status */}
+        {/* Shared Web + Android Cloud Sync or Standard Account Server Sync Status */}
         <div
           className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-            cloud.firebaseUid
+            cloud.firebaseUid || (hasServerSyncSession && serverSync.state !== 'error')
               ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
               : 'bg-sky-50/70 border-sky-200 text-sky-950'
           }`}
@@ -70,30 +86,64 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               <Cloud className="w-4 h-4 shrink-0" />
               <span>
                 {cloud.firebaseUid
-                  ? `همگام‌سازی ابری فعال (${cloud.firebaseEmail || cloud.firebaseDisplayName || 'گوگل'})`
-                  : 'همگام‌سازی ابری بین وب و اندروید (غیرفعال)'}
+                  ? `همگام‌سازی ابری گوگل فعال (${cloud.firebaseEmail || cloud.firebaseDisplayName || 'گوگل'})`
+                  : hasServerSyncSession
+                    ? 'همگام‌سازی حساب عادی بین دستگاه‌ها فعال است'
+                    : 'همگام‌سازی ابری غیرفعال'}
               </span>
             </div>
             <p className="text-[11px] opacity-85 leading-relaxed">
               {cloud.firebaseUid
-                ? `${toPersianDigits(cloud.syncedHomesCount)} ملک در پایگاه‌داده ابری مشترک متصل است و در وب و اپ اندروید زنده همگام می‌شود.`
-                : 'برای اشتراک‌گذاری زنده داده‌ها بین مرورگر وب و اپلیکیشن اندروید، حساب گوگل خود را متصل کنید.'}
+                ? `${toPersianDigits(cloud.syncedHomesCount)} ملک در پایگاه‌داده ابری مشترک متصل است و در وب و اپ زنده همگام می‌شود.`
+                : hasServerSyncSession
+                  ? `حساب «${authSession?.name}» (${serverSync.homesCount > 0 ? `${toPersianDigits(serverSync.homesCount)} خانه همگام‌شده` : 'آماده همگام‌سازی'}) به‌صورت خودکار با سایر دستگاه‌های اعضای خانه همگام می‌شود.`
+                  : 'برای اشتراک‌گذاری زنده داده‌ها بین دستگاه‌های مختلف، وارد حساب کاربری شوید یا حساب گوگل را متصل کنید.'}
             </p>
+            {hasServerSyncSession && serverSync.lastSyncedAt && (
+              <div className="text-[10px] opacity-75">
+                آخرین همگام‌سازی سرور:{' '}
+                {new Date(serverSync.lastSyncedAt).toLocaleTimeString('fa-IR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </div>
+            )}
           </div>
           {cloud.firebaseUid ? (
             <button
               type="button"
               disabled={cloud.isSyncing}
               onClick={() => void forceCloudResync()}
-              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+              className="hy-btn-success px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
             >
               {cloud.isSyncing ? 'در حال همگام‌سازی...' : 'بروزرسانی ابری'}
             </button>
+          ) : hasServerSyncSession ? (
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={serverSync.state === 'syncing' || !snapshot.isOnline}
+                onClick={async () => {
+                  await pullServerSyncBundle();
+                  await pushServerSyncBundle();
+                }}
+                className="hy-btn-success px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {serverSync.state === 'syncing' ? 'در حال همگام‌سازی...' : 'همگام‌سازی بین دستگاه‌ها'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void signInWithGoogleFirebase()}
+                className="hy-btn-info px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+              >
+                اتصال گوگل
+              </button>
+            </div>
           ) : (
             <button
               type="button"
               onClick={() => void signInWithGoogleFirebase()}
-              className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+              className="hy-btn-info px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
             >
               اتصال حساب گوگل
             </button>
@@ -124,12 +174,12 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             </p>
           </div>
 
-          <div className="p-3.5 rounded-xl border border-stone-200 bg-stone-50 text-stone-800">
+          <div className="p-3.5 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] text-[var(--hy-text)]">
             <div className="flex items-center gap-2 text-xs font-bold">
-              <Database className="w-4 h-4 text-amber-800" />
+              <Database className="w-4 h-4 text-[var(--hy-primary)]" />
               <span>Service Worker و کش آفلاین</span>
             </div>
-            <p className="text-[11px] text-stone-600 mt-1">
+            <p className="text-[11px] text-[var(--hy-text-muted)] mt-1">
               {snapshot.swControlling
                 ? 'فعال و آماده سرویس‌دهی بدون اینترنت ✓'
                 : snapshot.swRegistered
@@ -137,7 +187,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                   : 'حافظه محلی LocalStorage فعال است'}
             </p>
             {snapshot.lastSyncedAt && (
-              <div className="text-[10px] text-stone-500 mt-1">
+              <div className="text-[10px] text-[var(--hy-text-subtle)] mt-1">
                 آخرین همگام‌سازی: {snapshot.lastSyncedAt}
               </div>
             )}
@@ -145,10 +195,10 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         </div>
 
         {/* Offline Mode Simulation Toggle for testing */}
-        <div className="p-3 rounded-xl border border-stone-200 bg-white flex items-center justify-between gap-3">
+        <div className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface-elevated)] flex items-center justify-between gap-3">
           <div>
-            <div className="text-xs font-bold text-stone-900">حالت آفلاین آزمایشی (تست صف همگام‌سازی)</div>
-            <div className="text-[11px] text-stone-500">
+            <div className="text-xs font-bold text-[var(--hy-text)]">حالت آفلاین آزمایشی (تست صف همگام‌سازی)</div>
+            <div className="text-[11px] text-[var(--hy-text-muted)]">
               با فعال کردن این گزینه می‌توانید ثبت تغییرات در صف آفلاین و همگام‌سازی پس از اتصال را آزمایش کنید.
             </div>
           </div>
@@ -167,7 +217,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
 
         {/* Queue Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="text-xs font-bold text-stone-900">
+          <div className="text-xs font-bold text-[var(--hy-text)]">
             صف تغییرات همگام‌سازی ({toPersianDigits(snapshot.pendingCount)} در انتظار ·{' '}
             {toPersianDigits(syncedCount)} همگام‌شده)
           </div>
@@ -176,7 +226,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               <button
                 type="button"
                 onClick={clearSyncedQueueHistory}
-                className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-stone-600 bg-stone-100 hover:bg-stone-200 rounded-lg cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] hover:text-[var(--hy-text)] rounded-lg cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
                 <span>پاکسازی همگام‌شده‌ها</span>
@@ -195,9 +245,9 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         </div>
 
         {/* Queue List */}
-        <div className="max-h-60 overflow-y-auto space-y-2 border border-stone-200 rounded-xl p-2.5 bg-stone-50/60">
+        <div className="max-h-60 overflow-y-auto space-y-2 border border-[var(--hy-border)] rounded-xl p-2.5 bg-[var(--hy-surface-muted)]">
           {snapshot.queue.length === 0 ? (
-            <div className="py-8 text-center text-xs text-stone-400 space-y-1">
+            <div className="py-8 text-center text-xs text-[var(--hy-text-subtle)] space-y-1">
               <ShieldCheck className="w-7 h-7 text-emerald-500 mx-auto" />
               <div>همه داده‌های خانه ذخیره و به‌روز هستند. صف تغییر معوقه‌ای وجود ندارد.</div>
             </div>
@@ -205,7 +255,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             snapshot.queue.map((item) => (
               <div
                 key={item.id}
-                className="p-2.5 rounded-lg bg-white border border-stone-200/80 flex items-center justify-between gap-3 text-xs"
+                className="p-2.5 rounded-lg bg-[var(--hy-surface-elevated)] border border-[var(--hy-border)] flex items-center justify-between gap-3 text-xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   {item.status === 'pending' ? (
@@ -214,8 +264,8 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   )}
                   <div className="min-w-0">
-                    <div className="font-semibold text-stone-900 truncate">{item.label}</div>
-                    <div className="text-[10px] text-stone-400">
+                    <div className="font-semibold text-[var(--hy-text)] truncate">{item.label}</div>
+                    <div className="text-[10px] text-[var(--hy-text-subtle)]">
                       بخش: {item.entity} · ثبت در {item.createdAtFa}
                     </div>
                   </div>
@@ -235,11 +285,11 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
           )}
         </div>
 
-        <div className="flex justify-end pt-2 border-t border-stone-100">
+        <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg cursor-pointer"
+            className="px-4 py-2 text-xs font-medium text-[var(--hy-text)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
           >
             بستن
           </button>

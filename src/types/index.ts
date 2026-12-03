@@ -434,13 +434,38 @@ export interface VehicleServiceLog {
   notes?: string;
 }
 
+export type RecurringTemplateKind = 'bill' | 'expense';
+
+export interface RecurringTemplate {
+  id: string;
+  homeId: string;
+  title: string;
+  kind: RecurringTemplateKind;
+  category: string;
+  amount: number;
+  dayOfMonth: number;
+  provider?: string;
+  billingId?: string;
+  paymentId?: string;
+  notes?: string;
+  autoGenerate: boolean;
+  isActive: boolean;
+  lastGeneratedMonth?: string;
+  createdAt: string;
+}
+
 export interface AssistantAction {
+  id?: string;
+  label?: string;
   type:
     | 'create_task'
     | 'create_shopping'
     | 'create_reminder'
     | 'create_expense'
-    | 'create_maintenance';
+    | 'create_maintenance'
+    | 'set_budget'
+    | 'create_recurring'
+    | 'create_calendar_note';
   task?: {
     title: string;
     priority?: PriorityLevel;
@@ -474,6 +499,28 @@ export interface AssistantAction {
     assetName?: string;
     description?: string;
   };
+  budget?: {
+    monthlyLimit: number;
+    month?: string;
+  };
+  recurring?: {
+    title: string;
+    kind: RecurringTemplateKind;
+    category: string;
+    amount: number;
+    dayOfMonth: number;
+    provider?: string;
+  };
+  calendarNote?: {
+    date?: string;
+    dayOffset?: number;
+    eventTitle: string;
+    note: string;
+  };
+}
+
+export interface AssistantPendingAction extends AssistantAction {
+  id: string;
 }
 
 export interface AssistantChatMessage {
@@ -486,6 +533,8 @@ export interface AssistantChatMessage {
   audioDurationSec?: number;
   source?: string;
   executedActionSummary?: string;
+  pendingActions?: AssistantPendingAction[];
+  pendingActionsConfirmed?: boolean;
   suggestedActions?: Array<{
     module: NavigationModule;
     label: string;
@@ -526,12 +575,15 @@ export type NavigationModule =
 export type AppLanguage = 'fa' | 'en';
 
 export type PanelTheme =
+  | 'midnight_luxury'
+  | 'royal_cobalt'
+  | 'forest_sage'
+  | 'rose_velvet'
   | 'homey_sage'
   | 'mediterranean'
   | 'ocean_breeze'
   | 'lavender_dream'
-  | 'sunset'
-  | 'midnight_luxury';
+  | 'sunset';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 

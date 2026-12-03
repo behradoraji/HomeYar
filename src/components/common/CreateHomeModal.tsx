@@ -206,7 +206,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
             )}
           </div>
 
-          <div className="relative h-36 rounded-xl overflow-hidden border border-stone-200 bg-white flex items-center justify-center">
+          <div className="relative h-36 rounded-xl overflow-hidden border border-[var(--hy-border)] bg-[var(--hy-surface-elevated)] flex items-center justify-center">
             <img
               src={previewImage}
               alt={typeVisual.labelFa}
@@ -274,7 +274,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+          <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
             نام یا عنوان ملک <span className="text-rose-500">*</span>
           </label>
           <input
@@ -285,19 +285,19 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
             onFocus={() => setFocusedField('name')}
             onBlur={() => setFocusedField(null)}
             onChange={(e) => setName(e.target.value)}
-            className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400 focus:ring-1 focus:ring-stone-400"
+            className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
           />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+            <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
               نوع ملک (تغییر خودکار شکل)
             </label>
             <select
               value={type}
               onChange={(e) => setType(e.target.value as Home['type'])}
-              className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white focus:outline-hidden focus:border-stone-400 cursor-pointer"
+              className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
             >
               <option value="apartment">آپارتمان مسکونی</option>
               <option value="villa">ویلا یا خانه حیاط‌دار</option>
@@ -307,7 +307,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+            <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
               متراژ تقریبی (مترمربع)
             </label>
             <input
@@ -319,14 +319,14 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
               onFocus={() => setFocusedField('area')}
               onBlur={() => setFocusedField(null)}
               onChange={(e) => setAreaSqm(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+              className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+            <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
               شهر
             </label>
             <input
@@ -336,12 +336,12 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
               onBlur={() => setFocusedField(null)}
               onChange={(e) => setCity(e.target.value)}
               placeholder={focusedField === 'city' ? '' : 'مثال: تهران، شیراز، اصفهان...'}
-              className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+              className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+            <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
               کد پستی (اختیاری)
             </label>
             <input
@@ -351,13 +351,13 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
               onBlur={() => setFocusedField(null)}
               onChange={(e) => setPostalCode(e.target.value)}
               placeholder={focusedField === 'postal' ? '' : 'مثال: ۱۹۵۷۸-۳۳۱۱۱'}
-              className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+              className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+          <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
             نشانی پستی دقیق
           </label>
           <input
@@ -367,12 +367,12 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
             onBlur={() => setFocusedField(null)}
             onChange={(e) => setAddress(e.target.value)}
             placeholder={focusedField === 'address' ? '' : 'خیابان، کوچه، پلاک، طبقه و واحد...'}
-            className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+            className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
           />
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+          <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
             یادداشت‌ها و ویژگی‌های کلیدی
           </label>
           <textarea
@@ -382,11 +382,11 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
             onBlur={() => setFocusedField(null)}
             onChange={(e) => setNotes(e.target.value)}
             placeholder={focusedField === 'notes' ? '' : 'مثلاً: دارای پارکینگ همکف، انباری شماره ۳، سیستم گرمایش پکیج...'}
-            className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+            className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-stone-100">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--hy-border)]">
           <div>
             {editingHome && canDelete && (
               confirmDelete ? (
@@ -394,14 +394,14 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
                   <button
                     type="button"
                     onClick={handleDelete}
-                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg cursor-pointer"
+                    className="hy-btn-danger px-3 py-1.5 font-semibold rounded-lg cursor-pointer"
                   >
                     تایید حذف ملک
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="px-2.5 py-1.5 bg-stone-100 text-stone-600 rounded-lg cursor-pointer"
+                    className="px-2.5 py-1.5 bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] rounded-lg cursor-pointer"
                   >
                     لغو
                   </button>

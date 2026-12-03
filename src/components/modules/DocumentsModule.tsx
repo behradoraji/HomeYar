@@ -469,7 +469,7 @@ export const DocumentsModule: React.FC<DocumentsModuleProps> = ({
                 placeholder={focusedField === 'docTitle' ? '' : 'مثال: فاکتور خرید یخچال'}
                 value={formData.title || ''}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
@@ -481,7 +481,7 @@ export const DocumentsModule: React.FC<DocumentsModuleProps> = ({
                 <select
                   value={formData.category}
                   onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 >
                   {Object.entries(CATEGORY_LABELS).map(([key, item]) => (
                     <option key={key} value={key}>
@@ -503,7 +503,7 @@ export const DocumentsModule: React.FC<DocumentsModuleProps> = ({
                   placeholder={focusedField === 'docNum' ? '' : 'INV-9982'}
                   value={formData.fileNumber || ''}
                   onChange={(e) => setFormData({ ...formData, fileNumber: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left font-mono"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg text-left font-mono"
                 />
               </div>
             </div>

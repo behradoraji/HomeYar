@@ -20,6 +20,7 @@ app.use(express.json({ limit: '15mb' }));
 
 // Initialize GoogleGenAI SDK safely
 let ai: GoogleGenAI | null = null;
+let ttsAi: GoogleGenAI | null = null;
 if (process.env.GEMINI_API_KEY) {
   try {
     ai = new GoogleGenAI({
@@ -30,10 +31,235 @@ if (process.env.GEMINI_API_KEY) {
         },
       },
     });
+    ttsAi = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
   } catch (err) {
     console.error('Failed to initialize GoogleGenAI client:', err);
   }
 }
+
+const isTransientGeminiError = (err: any): boolean => {
+  const status = Number(err?.status || err?.code || 0);
+  if (status === 408 || status === 429 || (status >= 500 && status < 600)) return true;
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('abort') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('fetch failed') ||
+    msg.includes('network') ||
+    msg.includes('unavailable') ||
+    msg.includes('deadline')
+  );
+};
+
+const getGeminiErrorStatusAndMessage = (err: any): { status: number; message: string } => {
+  const status = Number(err?.status || err?.code || 0);
+  const msg = String(err?.message || err || '').toLowerCase();
+  if (status === 403 || msg.includes('permission_denied') || msg.includes('api_key_invalid')) {
+    return {
+      status: 403,
+      message: 'دسترسی به سرویس هوش مصنوعی معتبر نیست. لطفاً کلید API را در تنظیمات بررسی کنید.',
+    };
+  }
+  if (status === 429 || msg.includes('resource_exhausted')) {
+    return {
+      status: 429,
+      message: 'سهمیه موقت سرویس هوش مصنوعی پر شده است. لطفاً چند لحظه دیگر دوباره تلاش کنید.',
+    };
+  }
+  if (status === 404 || msg.includes('not_found')) {
+    return {
+      status: 502,
+      message: 'مدل هوش مصنوعی در دسترس نیست. لطفاً مجدداً امتحان کنید.',
+    };
+  }
+  if (msg.includes('timeout') || msg.includes('abort') || status === 408 || status === 504) {
+    return {
+      status: 504,
+      message: 'پاسخ‌گویی سرویس هوش مصنوعی بیش از حد معمول طول کشید. لطفاً دوباره امتحان کنید.',
+    };
+  }
+  return {
+    status: 502,
+    message: 'سرویس هوش مصنوعی موقتاً در دسترس نیست. لطفاً لحظاتی بعد دوباره تلاش کنید.',
+  };
+};
+
+const generateContentSingleAttempt = async (
+  client: GoogleGenAI,
+  params: {
+    model: string;
+    contents: any;
+    config?: Record<string, any>;
+    timeoutMs: number;
+  }
+) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Gemini request timed out after ${params.timeoutMs}ms`));
+  }, params.timeoutMs);
+  try {
+    return await client.models.generateContent({
+      model: params.model,
+      contents: params.contents,
+      config: {
+        ...(params.config || {}),
+        abortSignal: controller.signal,
+      },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const generateContentResilient = async (
+  client: GoogleGenAI,
+  options: {
+    primaryModel?: string;
+    fallbackModel?: string;
+    contents: any;
+    config?: Record<string, any>;
+    primaryTimeoutMs?: number;
+    fallbackTimeoutMs?: number;
+  }
+) => {
+  const primaryModel = options.primaryModel || 'gemini-4-hydrogen';
+  const fallbackModel = options.fallbackModel || 'gemini-3.1-flash-lite';
+  const primaryTimeoutMs = options.primaryTimeoutMs ?? 20000;
+  const fallbackTimeoutMs = options.fallbackTimeoutMs ?? 20000;
+
+  try {
+    return await generateContentSingleAttempt(client, {
+      model: primaryModel,
+      contents: options.contents,
+      config: options.config,
+      timeoutMs: primaryTimeoutMs,
+    });
+  } catch (primaryErr: any) {
+    if (!fallbackModel || fallbackModel === primaryModel || !isTransientGeminiError(primaryErr)) {
+      throw primaryErr;
+    }
+    const fallbackConfig = { ...(options.config || {}) };
+    if (fallbackModel === 'gemini-3.1-flash-lite') {
+      delete fallbackConfig.thinkingConfig;
+    }
+    return await generateContentSingleAttempt(client, {
+      model: fallbackModel,
+      contents: options.contents,
+      config: fallbackConfig,
+      timeoutMs: fallbackTimeoutMs,
+    });
+  }
+};
+
+const clipText = (val: unknown, maxLen = 100): string => {
+  if (val === null || val === undefined) return '';
+  const s = String(val).replace(/\s+/g, ' ').trim();
+  return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
+};
+
+const compactAssistantHomeContext = (rawCtx: Record<string, any>) => {
+  const ctx = rawCtx && typeof rawCtx === 'object' ? rawCtx : {};
+  const mapList = <T>(arr: any, limit: number, mapper: (item: any) => T): T[] =>
+    Array.isArray(arr) ? arr.slice(0, limit).map(mapper) : [];
+
+  return {
+    homeName: clipText(ctx.homeName, 60),
+    city: clipText(ctx.city, 40),
+    homeType: clipText(ctx.homeType, 30),
+    membersCount: Number(ctx.membersCount) || 0,
+    memberNames: mapList(ctx.memberNames, 10, (n) => clipText(n, 40)),
+    assets: mapList(ctx.assets, 15, (a) => ({
+      name: clipText(a?.name, 50),
+      brand: clipText(a?.brand, 30),
+      model: clipText(a?.model, 30),
+      room: clipText(a?.room, 30),
+      status: clipText(a?.status, 20),
+      warrantyExpiryDate: clipText(a?.warrantyExpiryDate, 20),
+    })),
+    expiringWarranties: mapList(ctx.expiringWarranties, 8, (w) => ({
+      name: clipText(w?.name, 50),
+      brand: clipText(w?.brand, 30),
+      warrantyExpiryDate: clipText(w?.warrantyExpiryDate, 20),
+      daysLeft: w?.daysLeft ?? null,
+    })),
+    activeRepairs: mapList(ctx.activeRepairs, 10, (r) => ({
+      title: clipText(r?.title, 60),
+      priority: r?.priority,
+      status: r?.status,
+    })),
+    dueSchedules: mapList(ctx.dueSchedules, 8, (s) => ({
+      title: clipText(s?.title, 50),
+      assetName: clipText(s?.assetName, 40),
+      nextDueDate: clipText(s?.nextDueDate, 20),
+    })),
+    unpaidBills: mapList(ctx.unpaidBills, 10, (b) => ({
+      title: clipText(b?.title, 50),
+      amount: Number(b?.amount) || 0,
+      dueDate: clipText(b?.dueDate, 20),
+      status: b?.status,
+    })),
+    lowStockItems: mapList(ctx.lowStockItems, 12, (i) => ({
+      title: clipText(i?.title, 40),
+      quantity: i?.quantity,
+      minThreshold: i?.minThreshold,
+      unit: clipText(i?.unit, 20),
+    })),
+    pendingShopping: mapList(ctx.pendingShopping, 12, (s) => ({
+      title: clipText(s?.title, 40),
+      quantity: s?.quantity,
+      unit: clipText(s?.unit, 20),
+    })),
+    openTasks: mapList(ctx.openTasks, 12, (t) => ({
+      title: clipText(t?.title, 50),
+      dueDate: clipText(t?.dueDate, 20),
+      priority: t?.priority,
+      assignedTo: clipText(t?.assignedTo, 30),
+    })),
+    installments: mapList(ctx.installments, 8, (i) => ({
+      title: clipText(i?.title, 50),
+      installmentAmount: Number(i?.installmentAmount) || 0,
+      paidInstallments: i?.paidInstallments,
+      totalInstallments: i?.totalInstallments,
+      nextDueDate: clipText(i?.nextDueDate, 20),
+    })),
+    vehicles: mapList(ctx.vehicles, 6, (v) => ({
+      name: clipText(v?.name, 40),
+      brand: clipText(v?.brand, 30),
+      model: clipText(v?.model, 30),
+      plateNumber: clipText(v?.plateNumber, 25),
+      currentMileageKm: v?.currentMileageKm,
+      nextOilChangeKm: v?.nextOilChangeKm,
+      thirdPartyInsuranceExpiry: clipText(v?.thirdPartyInsuranceExpiry, 20),
+      technicalInspectionExpiry: clipText(v?.technicalInspectionExpiry, 20),
+    })),
+    upcomingReminders: mapList(ctx.upcomingReminders, 10, (r) => ({
+      title: clipText(r?.title, 50),
+      dueDate: clipText(r?.dueDate, 20),
+      urgency: r?.urgency,
+      type: r?.type,
+    })),
+    recurringTemplates: mapList(ctx.recurringTemplates, 10, (r) => ({
+      title: clipText(r?.title, 50),
+      kind: r?.kind,
+      amount: Number(r?.amount) || 0,
+      dayOfMonth: r?.dayOfMonth,
+    })),
+    documentsCount: Number(ctx.documentsCount) || 0,
+    nextMonthForecast: ctx.nextMonthForecast || null,
+    budgetSummary: ctx.budgetSummary || null,
+  };
+};
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -95,102 +321,7 @@ app.post('/api/sync', (req, res) => {
   }
 });
 
-// Real-Time Cross-Browser Notification Relay (SSE + Push)
-interface RelayedNotification {
-  id: string;
-  homeId: string;
-  title: string;
-  message: string;
-  senderName?: string;
-  targetMemberId?: string;
-  targetMemberName?: string;
-  timestamp: string;
-  type: string;
-}
-
-const notificationSseClients = new Map<string, Set<express.Response>>();
-const recentRelayedNotifications = new Map<string, RelayedNotification[]>();
-
-app.get('/api/notifications/stream', (req, res) => {
-  const homeId = String(req.query.homeId || '').trim();
-  if (!homeId) {
-    return res.status(400).json({ error: 'homeId is required' });
-  }
-
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders?.();
-
-  if (!notificationSseClients.has(homeId)) {
-    notificationSseClients.set(homeId, new Set());
-  }
-  const clients = notificationSseClients.get(homeId)!;
-  clients.add(res);
-
-  res.write(`event: connected\ndata: ${JSON.stringify({ homeId })}\n\n`);
-
-  const keepAlive = setInterval(() => {
-    try {
-      res.write(`: ping ${Date.now()}\n\n`);
-    } catch {
-      clearInterval(keepAlive);
-    }
-  }, 25000);
-
-  req.on('close', () => {
-    clearInterval(keepAlive);
-    clients.delete(res);
-    if (clients.size === 0) {
-      notificationSseClients.delete(homeId);
-    }
-  });
-});
-
-app.post('/api/notifications/push', (req, res) => {
-  try {
-    const body = req.body as Partial<RelayedNotification>;
-    const homeId = String(body?.homeId || '').trim();
-    const id = String(body?.id || '').trim();
-    if (!homeId || !id || !body?.title) {
-      return res.status(400).json({ error: 'Invalid notification payload' });
-    }
-
-    const notif: RelayedNotification = {
-      id,
-      homeId,
-      title: String(body.title).slice(0, 200),
-      message: String(body.message || '').slice(0, 1000),
-      senderName: body.senderName ? String(body.senderName).slice(0, 120) : undefined,
-      targetMemberId: body.targetMemberId ? String(body.targetMemberId).slice(0, 128) : undefined,
-      targetMemberName: body.targetMemberName ? String(body.targetMemberName).slice(0, 120) : undefined,
-      timestamp: String(body.timestamp || new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })),
-      type: String(body.type || 'system').slice(0, 60),
-    };
-
-    const history = recentRelayedNotifications.get(homeId) || [];
-    if (!history.some((n) => n.id === notif.id)) {
-      recentRelayedNotifications.set(homeId, [notif, ...history].slice(0, 30));
-      const clients = notificationSseClients.get(homeId);
-      if (clients && clients.size > 0) {
-        const frame = `event: notification\ndata: ${JSON.stringify(notif)}\n\n`;
-        clients.forEach((clientRes) => {
-          try {
-            clientRes.write(frame);
-          } catch {
-            // Ignore closed stream
-          }
-        });
-      }
-    }
-
-    return res.json({ success: true });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Relay push failed' });
-  }
-});
-
-// Authentication & Home Invite Store & Endpoints
+// Data directory & token helpers (used across auth, notifications, invites, and multi-device sync)
 interface ServerUserRecord {
   id: string;
   name: string;
@@ -215,8 +346,22 @@ interface ServerInviteRecord {
   redeemedCount: number;
 }
 
+interface ServerHomeBundleRecord {
+  homeId: string;
+  ownerUserId: string;
+  allowedUserIds: string[];
+  allowedIdentifiers: string[];
+  home: Record<string, any>;
+  members: Array<Record<string, any>>;
+  dataByCollection: Record<string, any>;
+  updatedAt: string;
+  updatedByUserId: string;
+}
+
 const DATA_DIR = path.resolve(__dirname, '.data');
 const AUTH_USERS_FILE = path.join(DATA_DIR, 'auth-users.json');
+const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
+const HOME_SYNC_FILE = path.join(DATA_DIR, 'home-sync-store.json');
 const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session-secret');
 
 const ensureDataDir = () => {
@@ -261,8 +406,295 @@ const savePersistedUsers = (users: ServerUserRecord[]) => {
   }
 };
 
+const loadPersistedInvites = (): Map<string, ServerInviteRecord> => {
+  const map = new Map<string, ServerInviteRecord>();
+  try {
+    if (!fs.existsSync(INVITES_FILE)) return map;
+    const raw = fs.readFileSync(INVITES_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      parsed.forEach((item: ServerInviteRecord) => {
+        if (item && item.code) {
+          map.set(item.code, item);
+        }
+      });
+    }
+  } catch {
+    // Ignore corrupt invite file
+  }
+  return map;
+};
+
+const savePersistedInvites = (invites: Map<string, ServerInviteRecord>) => {
+  try {
+    ensureDataDir();
+    fs.writeFileSync(INVITES_FILE, JSON.stringify(Array.from(invites.values()), null, 2), { mode: 0o600 });
+  } catch (err) {
+    console.error('Failed to persist invites store:', err);
+  }
+};
+
+const loadPersistedHomeSyncStore = (): Record<string, ServerHomeBundleRecord> => {
+  try {
+    if (!fs.existsSync(HOME_SYNC_FILE)) return {};
+    const raw = fs.readFileSync(HOME_SYNC_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const savePersistedHomeSyncStore = (store: Record<string, ServerHomeBundleRecord>) => {
+  try {
+    ensureDataDir();
+    fs.writeFileSync(HOME_SYNC_FILE, JSON.stringify(store, null, 2), { mode: 0o600 });
+  } catch (err) {
+    console.error('Failed to persist home sync store:', err);
+  }
+};
+
 const serverUsers: ServerUserRecord[] = loadPersistedUsers();
-const serverInvites: Map<string, ServerInviteRecord> = new Map();
+const serverInvites: Map<string, ServerInviteRecord> = loadPersistedInvites();
+const homeSyncStore: Record<string, ServerHomeBundleRecord> = loadPersistedHomeSyncStore();
+
+const verifyTokenString = (
+  tokenRaw: string
+): { userId: string; username: string; email?: string } | null => {
+  const token = tokenRaw.trim();
+  if (!token) return null;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SERVER_AUTH_SECRET)
+    .update(payload)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed?.sub || !parsed?.exp || Date.now() > Number(parsed.exp)) {
+      return null;
+    }
+    return {
+      userId: String(parsed.sub),
+      username: String(parsed.username || ''),
+      email: typeof parsed.email === 'string' && parsed.email.includes('@') ? parsed.email : undefined,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const verifyBearerSession = (
+  req: express.Request
+): { userId: string; username: string; email?: string } | null => {
+  const authHeader = String(req.headers.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) return null;
+  return verifyTokenString(authHeader.slice(7));
+};
+
+const verifyRequestSession = (
+  req: express.Request
+): { userId: string; username: string; email?: string } | null => {
+  const fromHeader = verifyBearerSession(req);
+  if (fromHeader) return fromHeader;
+  const queryToken = typeof req.query.token === 'string' ? req.query.token : '';
+  return queryToken ? verifyTokenString(queryToken) : null;
+};
+
+const collectIdentifiersForSession = (session: {
+  userId: string;
+  username: string;
+  email?: string;
+}): string[] => {
+  const set = new Set<string>();
+  const cleanId = (val?: string) => {
+    const v = String(val || '').trim().toLowerCase();
+    if (v) set.add(v);
+  };
+  cleanId(session.userId);
+  cleanId(session.username);
+  cleanId(session.email);
+  const userRecord = serverUsers.find((u) => u.id === session.userId || u.username === session.username);
+  if (userRecord) {
+    cleanId(userRecord.id);
+    cleanId(userRecord.username);
+    cleanId(userRecord.identifier);
+    cleanId(userRecord.email);
+    cleanId(userRecord.phone);
+  }
+  return Array.from(set);
+};
+
+const userCanAccessServerHome = (
+  homeId: string,
+  session: { userId: string; username: string; email?: string }
+): boolean => {
+  const bundle = homeSyncStore[homeId];
+  if (!bundle) {
+    // Allow authenticated sessions for homes not tracked in local server sync store (e.g. Firestore-backed homes or newly created)
+    return true;
+  }
+  if (bundle.ownerUserId === session.userId) return true;
+  if (Array.isArray(bundle.allowedUserIds) && bundle.allowedUserIds.includes(session.userId)) return true;
+  const sessionIds = collectIdentifiersForSession(session);
+  if (Array.isArray(bundle.allowedIdentifiers)) {
+    return bundle.allowedIdentifiers.some((id) => sessionIds.includes(String(id).toLowerCase()));
+  }
+  return false;
+};
+
+const ALLOWED_NOTIFICATION_MODULES = new Set([
+  'dashboard',
+  'assets',
+  'services',
+  'maintenance',
+  'documents',
+  'shopping',
+  'tasks',
+  'finance',
+  'reminders',
+  'family',
+  'settings',
+  'installments',
+  'vehicles',
+  'forecast',
+  'assistant',
+]);
+
+// Real-Time Cross-Browser Notification & Sync Relay (SSE + Push)
+interface RelayedNotification {
+  id: string;
+  homeId: string;
+  title: string;
+  message: string;
+  senderName?: string;
+  targetMemberId?: string;
+  targetMemberName?: string;
+  targetModule?: string;
+  targetItemId?: string;
+  timestamp: string;
+  type: string;
+}
+
+const notificationSseClients = new Map<string, Set<express.Response>>();
+const recentRelayedNotifications = new Map<string, RelayedNotification[]>();
+
+const broadcastSseEvent = (homeId: string, eventName: string, payload: unknown) => {
+  const clients = notificationSseClients.get(homeId);
+  if (!clients || clients.size === 0) return;
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  clients.forEach((clientRes) => {
+    try {
+      clientRes.write(frame);
+    } catch {
+      // Ignore closed stream
+    }
+  });
+};
+
+app.get('/api/notifications/stream', (req, res) => {
+  const session = verifyRequestSession(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required for notification stream' });
+  }
+
+  const homeId = String(req.query.homeId || '').trim();
+  if (!homeId || !/^[a-zA-Z0-9_\-]{1,128}$/.test(homeId)) {
+    return res.status(400).json({ error: 'Valid homeId is required' });
+  }
+
+  if (!userCanAccessServerHome(homeId, session)) {
+    return res.status(403).json({ error: 'Access denied for this home stream' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  if (!notificationSseClients.has(homeId)) {
+    notificationSseClients.set(homeId, new Set());
+  }
+  const clients = notificationSseClients.get(homeId)!;
+  clients.add(res);
+
+  res.write(`event: connected\ndata: ${JSON.stringify({ homeId })}\n\n`);
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(`: ping ${Date.now()}\n\n`);
+    } catch {
+      clearInterval(keepAlive);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    clients.delete(res);
+    if (clients.size === 0) {
+      notificationSseClients.delete(homeId);
+    }
+  });
+});
+
+app.post('/api/notifications/push', (req, res) => {
+  try {
+    const session = verifyBearerSession(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required to push notifications' });
+    }
+
+    const body = req.body as Partial<RelayedNotification>;
+    const homeId = String(body?.homeId || '').trim();
+    const id = String(body?.id || '').trim();
+    if (!homeId || !id || !body?.title || !/^[a-zA-Z0-9_\-]{1,128}$/.test(homeId)) {
+      return res.status(400).json({ error: 'Invalid notification payload' });
+    }
+
+    if (!userCanAccessServerHome(homeId, session)) {
+      return res.status(403).json({ error: 'Access denied for this home notifications' });
+    }
+
+    const rawTargetModule = typeof body.targetModule === 'string' ? body.targetModule.trim() : '';
+    const safeTargetModule = ALLOWED_NOTIFICATION_MODULES.has(rawTargetModule) ? rawTargetModule : undefined;
+    const safeTargetItemId =
+      typeof body.targetItemId === 'string' && body.targetItemId.trim()
+        ? body.targetItemId.trim().slice(0, 128)
+        : undefined;
+
+    const notif: RelayedNotification = {
+      id: id.slice(0, 128),
+      homeId,
+      title: String(body.title).slice(0, 200),
+      message: String(body.message || '').slice(0, 1000),
+      senderName: body.senderName ? String(body.senderName).slice(0, 120) : undefined,
+      targetMemberId: body.targetMemberId ? String(body.targetMemberId).slice(0, 128) : undefined,
+      targetMemberName: body.targetMemberName ? String(body.targetMemberName).slice(0, 120) : undefined,
+      targetModule: safeTargetModule,
+      targetItemId: safeTargetItemId,
+      timestamp: String(body.timestamp || new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })).slice(0, 60),
+      type: String(body.type || 'system').slice(0, 60),
+    };
+
+    const history = recentRelayedNotifications.get(homeId) || [];
+    if (!history.some((n) => n.id === notif.id)) {
+      recentRelayedNotifications.set(homeId, [notif, ...history].slice(0, 30));
+      broadcastSseEvent(homeId, 'notification', notif);
+    }
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Relay push failed' });
+  }
+});
 
 const normalizeDigits = (raw: string): string =>
   raw
@@ -357,11 +789,12 @@ const verifyPasswordServer = (raw: string, storedHash: string): boolean => {
   return storedHash === hashPasswordSimpleLegacy(raw);
 };
 
-const signSessionToken = (user: { id: string; username: string }): string => {
+const signSessionToken = (user: { id: string; username: string; email?: string }): string => {
   const payload = Buffer.from(
     JSON.stringify({
       sub: user.id,
       username: user.username,
+      email: user.email || undefined,
       exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
     })
   ).toString('base64url');
@@ -370,37 +803,6 @@ const signSessionToken = (user: { id: string; username: string }): string => {
     .update(payload)
     .digest('base64url');
   return `${payload}.${sig}`;
-};
-
-const verifyBearerSession = (
-  req: express.Request
-): { userId: string; username: string } | null => {
-  const authHeader = String(req.headers.authorization || '');
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
-  const [payload, sig] = token.split('.');
-  if (!payload || !sig) return null;
-
-  const expectedSig = crypto
-    .createHmac('sha256', SERVER_AUTH_SECRET)
-    .update(payload)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!parsed?.sub || !parsed?.exp || Date.now() > Number(parsed.exp)) {
-      return null;
-    }
-    return { userId: String(parsed.sub), username: String(parsed.username || '') };
-  } catch {
-    return null;
-  }
 };
 
 const isSafeExternalHttpsUrl = (rawUrl: string): boolean => {
@@ -437,24 +839,46 @@ const isEmailDeliveryConfigured = (): boolean =>
 const isSmsDeliveryConfigured = (): boolean =>
   Boolean(process.env.SMS_WEBHOOK_URL && isSafeExternalHttpsUrl(process.env.SMS_WEBHOOK_URL));
 
-const sendRecoveryEmail = async (params: {
+const sendVerificationEmail = async (params: {
   to: string;
   code: string;
   userName: string;
   language: 'fa' | 'en';
+  purpose?: 'password_reset' | 'data_wipe';
 }): Promise<void> => {
-  const subject =
-    params.language === 'en'
+  const isWipe = params.purpose === 'data_wipe';
+
+  const subject = isWipe
+    ? params.language === 'en'
+      ? 'HomeYar — Verification Code to Clear All Data'
+      : 'خانه‌یار — کد تایید پاک‌سازی کامل داده‌ها'
+    : params.language === 'en'
       ? 'HomeYar — Password Reset Verification Code'
       : 'خانه‌یار — کد بازیابی رمز عبور';
 
-  const text =
-    params.language === 'en'
+  const text = isWipe
+    ? params.language === 'en'
+      ? `Hello ${params.userName},\n\nYour HomeYar verification code to permanently CLEAR ALL DATA is: ${params.code}\nThis code expires in 10 minutes. Only enter it inside HomeYar if you intend to wipe all records.\n`
+      : `سلام ${params.userName} عزیز،\n\nکد تایید برای پاک‌سازی کامل تمامی داده‌های پنل خانه‌یار: ${params.code}\nاین کد تا ۱۰ دقیقه معتبر است. تنها در صورت اطمینان از حذف کامل داده‌ها آن را در برنامه وارد کنید.\n`
+    : params.language === 'en'
       ? `Hello ${params.userName},\n\nYour HomeYar password reset code is: ${params.code}\nThis code expires in 10 minutes. Never share it with anyone.\n`
       : `سلام ${params.userName} عزیز،\n\nکد بازیابی رمز عبور حساب خانه‌یار شما: ${params.code}\nاین کد تا ۱۰ دقیقه معتبر است. لطفاً آن را در اختیار دیگران قرار ندهید.\n`;
 
-  const html =
-    params.language === 'en'
+  const html = isWipe
+    ? params.language === 'en'
+      ? `<div style="font-family:sans-serif;padding:24px;background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;">
+          <h2 style="color:#9f1239;margin:0 0 12px;">Confirm Full Data Wipe — HomeYar</h2>
+          <p style="color:#334155;">Hello ${params.userName}, enter the verification code below to permanently delete all data and reset your panel:</p>
+          <div style="font-size:28px;font-weight:bold;letter-spacing:6px;padding:14px 20px;background:#ffffff;border:1px solid #fda4af;border-radius:10px;display:inline-block;margin:12px 0;color:#be123c;">${params.code}</div>
+          <p style="color:#64748b;font-size:12px;">Valid for 10 minutes. If you did not request a data wipe, do not share this code.</p>
+        </div>`
+      : `<div dir="rtl" style="font-family:Tahoma,sans-serif;padding:24px;background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;text-align:right;">
+          <h2 style="color:#9f1239;margin:0 0 12px;">تایید پاک‌سازی کامل داده‌های خانه‌یار</h2>
+          <p style="color:#334155;">سلام ${params.userName}، برای حذف کامل تمام داده‌ها و شروع مجدد پنل، کد ۶ رقمی زیر را در برنامه وارد کنید:</p>
+          <div dir="ltr" style="font-size:28px;font-weight:bold;letter-spacing:6px;padding:14px 20px;background:#ffffff;border:1px solid #fda4af;border-radius:10px;display:inline-block;margin:12px 0;color:#be123c;">${params.code}</div>
+          <p style="color:#64748b;font-size:12px;">اعتبار این کد ۱۰ دقیقه است. در صورت عدم درخواست پاک‌سازی، این پیام را نادیده بگیرید.</p>
+        </div>`
+    : params.language === 'en'
       ? `<div style="font-family:sans-serif;padding:24px;background:#f8fafc;border-radius:12px;">
           <h2 style="color:#0f172a;margin:0 0 12px;">HomeYar Password Recovery</h2>
           <p style="color:#334155;">Hello ${params.userName}, use the verification code below to reset your password:</p>
@@ -757,7 +1181,11 @@ app.post('/api/auth/google-session', async (req, res) => {
     const handle = (fbUser.email?.split('@')[0] || fbUser.localId)
       .toLowerCase()
       .replace(/[^a-z0-9._-]/g, '_');
-    const token = signSessionToken({ id: fbUser.localId, username: handle });
+    const token = signSessionToken({
+      id: fbUser.localId,
+      username: handle,
+      email: fbUser.email ? fbUser.email.toLowerCase() : undefined,
+    });
     return res.json({ success: true, token });
   } catch (err: any) {
     return res.status(500).json({ error: 'Google session verification failed', details: err?.message || String(err) });
@@ -775,6 +1203,17 @@ interface ResetCodeEntry {
 const serverResetCodes: Map<string, ResetCodeEntry> = new Map();
 const resetIpWindow: Map<string, { count: number; resetAt: number }> = new Map();
 
+interface WipeCodeEntry {
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+  lastRequestedAt: number;
+  email: string;
+}
+
+const serverWipeCodes: Map<string, WipeCodeEntry> = new Map();
+const wipeIpWindow: Map<string, { count: number; resetAt: number }> = new Map();
+
 const hashOtp = (username: string, code: string): string =>
   crypto.createHmac('sha256', SERVER_AUTH_SECRET).update(`${username}:${code}`).digest('hex');
 
@@ -787,7 +1226,7 @@ app.post('/api/auth/admin-register-member', (req, res) => {
       });
     }
 
-    const { name, username, identifier, email, phone, password, language } = req.body as {
+    const { name, username, identifier, email, phone, password, language, role } = req.body as {
       name?: string;
       username?: string;
       identifier?: string;
@@ -795,6 +1234,7 @@ app.post('/api/auth/admin-register-member', (req, res) => {
       phone?: string;
       password?: string;
       language?: 'fa' | 'en';
+      role?: 'owner' | 'admin' | 'member' | 'guest';
     };
 
     const cleanName = String(name || '').trim();
@@ -812,6 +1252,18 @@ app.post('/api/auth/admin-register-member', (req, res) => {
     if (!isValidEnglishUsername(cleanUsername)) {
       return res.status(400).json({
         error: 'نام کاربری عضو باید فقط با حروف و اعداد انگلیسی (حداقل ۳ کاراکتر) وارد شود.',
+      });
+    }
+
+    if ((role === 'admin' || role === 'owner') && !parsedContact.email) {
+      return res.status(400).json({
+        error: 'برای ایجاد حساب با دسترسی «مدیر خانواده» یا «مالک»، ثبت یک آدرس ایمیل معتبر الزامی است.',
+      });
+    }
+
+    if (email && String(email).trim() && !parsedContact.email) {
+      return res.status(400).json({
+        error: 'فرمت آدرس ایمیل وارد شده معتبر نیست.',
       });
     }
 
@@ -947,11 +1399,12 @@ app.post('/api/auth/request-reset', async (req, res) => {
     });
 
     if (targetChannel === 'email' && found.email) {
-      await sendRecoveryEmail({
+      await sendVerificationEmail({
         to: found.email,
         code: otpCode,
         userName: found.name,
         language: found.language,
+        purpose: 'password_reset',
       });
       return res.json({
         success: true,
@@ -1071,8 +1524,361 @@ app.post('/api/auth/reset-password', (req, res) => {
   }
 });
 
+app.post('/api/auth/request-wipe-code', async (req, res) => {
+  try {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const ipStats = wipeIpWindow.get(ip);
+    if (ipStats && now < ipStats.resetAt) {
+      if (ipStats.count >= 10) {
+        return res.status(429).json({
+          error: 'تعداد درخواست‌های کد تایید پاک‌سازی بیش از حد مجاز است. لطفاً چند دقیقه صبر کنید.',
+        });
+      }
+      ipStats.count += 1;
+    } else {
+      wipeIpWindow.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    }
+
+    const authHeader = String(req.headers.authorization || '').trim();
+    const session = authHeader ? verifyBearerSession(req) : null;
+    if (authHeader && !session) {
+      return res.status(401).json({
+        error: 'نشست شما منقضی شده یا نامعتبر است. لطفاً مجدداً وارد حساب خود شوید.',
+      });
+    }
+
+    const rawIdentifier = String(req.body?.identifier || session?.username || '').trim();
+    const rawEmail = String(req.body?.email || '').trim();
+    const parsedEmail = parseContactInfo(undefined, rawEmail).email;
+    const found = rawIdentifier ? findServerUserByIdentifier(rawIdentifier) : undefined;
+    const resolvedLang: 'fa' | 'en' =
+      req.body?.language === 'en' || found?.language === 'en' ? 'en' : 'fa';
+
+    // Require either a valid authenticated session OR a registered server user with a stored email
+    if (!session && !found?.email) {
+      return res.status(401).json({
+        error:
+          resolvedLang === 'en'
+            ? 'Please sign in again before requesting a data-wipe verification code.'
+            : 'برای ارسال کد تایید پاک‌سازی داده‌ها، لطفاً یک‌بار خارج شده و مجدداً وارد حساب خود شوید.',
+      });
+    }
+
+    const targetEmail = session
+      ? parsedEmail || session.email || found?.email
+      : found?.email;
+
+    if (!targetEmail) {
+      return res.status(400).json({
+        error:
+          resolvedLang === 'en'
+            ? 'No valid email address is registered for the admin account. Please register an admin email in Family Members first.'
+            : 'برای حساب مدیر/مالک خانه هیچ آدرس ایمیل معتبری ثبت نشده است. ابتدا در بخش «اعضای خانواده» یک ایمیل برای مدیر ثبت کنید.',
+      });
+    }
+
+    if (!isEmailDeliveryConfigured()) {
+      return res.status(503).json({
+        deliveryConfigured: false,
+        error:
+          resolvedLang === 'en'
+            ? 'Email delivery (SMTP / Resend) is not configured on the server. Data wipe verification codes can only be sent via email.'
+            : 'سرویس ارسال ایمیل (SMTP یا Resend) روی سرور تنظیم نشده است. کد تایید پاک‌سازی داده‌ها حتماً باید از طریق ایمیل ارسال شود.',
+      });
+    }
+
+    const existingWipe = serverWipeCodes.get(targetEmail);
+    if (existingWipe && now - existingWipe.lastRequestedAt < 45 * 1000) {
+      const waitSec = Math.ceil((45 * 1000 - (now - existingWipe.lastRequestedAt)) / 1000);
+      return res.status(429).json({
+        error:
+          resolvedLang === 'en'
+            ? `Please wait ${waitSec} seconds before requesting another verification code.`
+            : `لطفاً ${waitSec} ثانیه تا درخواست مجدد کد تایید صبر کنید.`,
+      });
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    serverWipeCodes.set(targetEmail, {
+      codeHash: hashOtp(`wipe:${targetEmail}`, otpCode),
+      expiresAt: now + 10 * 60 * 1000,
+      attempts: 0,
+      lastRequestedAt: now,
+      email: targetEmail,
+    });
+
+    await sendVerificationEmail({
+      to: targetEmail,
+      code: otpCode,
+      userName: String(req.body?.userName || found?.name || (resolvedLang === 'en' ? 'Admin' : 'مدیر خانه')),
+      language: resolvedLang,
+      purpose: 'data_wipe',
+    });
+
+    return res.json({
+      success: true,
+      deliveryChannel: 'email',
+      maskedDestination: maskEmailAddress(targetEmail),
+      expiresInMinutes: 10,
+    });
+  } catch (err: any) {
+    console.error('Data wipe verification email error:', err);
+    return res.status(502).json({
+      error: 'خطا در ارسال کد تایید پاک‌سازی به ایمیل. لطفاً تنظیمات ارسال ایمیل سرور را بررسی کنید.',
+    });
+  }
+});
+
+app.post('/api/auth/verify-wipe-code', (req, res) => {
+  try {
+    const authHeader = String(req.headers.authorization || '').trim();
+    const session = authHeader ? verifyBearerSession(req) : null;
+    if (authHeader && !session) {
+      return res.status(401).json({
+        error: 'نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.',
+      });
+    }
+
+    const rawIdentifier = String(req.body?.identifier || session?.username || '').trim();
+    const rawEmail = String(req.body?.email || '').trim();
+    const cleanCode = normalizeDigits(String(req.body?.code || '')).trim();
+    const parsedEmail = parseContactInfo(undefined, rawEmail).email;
+    const found = rawIdentifier ? findServerUserByIdentifier(rawIdentifier) : undefined;
+
+    const targetEmail = session
+      ? parsedEmail || session.email || found?.email
+      : found?.email;
+
+    if (!targetEmail) {
+      return res.status(400).json({
+        error: 'ایمیل مدیر برای بررسی کد تایید مشخص نیست.',
+      });
+    }
+
+    const entry = serverWipeCodes.get(targetEmail);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      serverWipeCodes.delete(targetEmail);
+      return res.status(403).json({
+        error: 'کد تایید منقضی شده یا درخواست نشده است. لطفاً دوباره کد جدید دریافت کنید.',
+      });
+    }
+
+    entry.attempts += 1;
+    if (entry.attempts > 5) {
+      serverWipeCodes.delete(targetEmail);
+      return res.status(429).json({
+        error: 'تعداد تلاش‌های اشتباه بیش از حد مجاز بود. لطفاً کد جدید به ایمیل درخواست کنید.',
+      });
+    }
+
+    const expectedBuf = Buffer.from(entry.codeHash, 'hex');
+    const actualBuf = Buffer.from(hashOtp(`wipe:${targetEmail}`, cleanCode), 'hex');
+    const matchesCode =
+      /^\d{6}$/.test(cleanCode) &&
+      expectedBuf.length === actualBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!matchesCode) {
+      return res.status(403).json({
+        error: 'کد تایید ۶ رقمی وارد شده نادرست است.',
+      });
+    }
+
+    serverWipeCodes.delete(targetEmail);
+    return res.json({ success: true, verified: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Wipe verification failed', details: err?.message || String(err) });
+  }
+});
+
+app.put('/api/auth/profile', (req, res) => {
+  try {
+    const session = verifyBearerSession(req);
+    if (!session) {
+      return res.status(401).json({
+        error: 'نشست شما منقضی شده یا معتبر نیست. لطفاً مجدداً وارد شوید.',
+      });
+    }
+
+    const {
+      name,
+      email,
+      phone,
+      avatar,
+      currentPassword,
+      newPassword,
+      language,
+    } = req.body as {
+      name?: string;
+      email?: string;
+      phone?: string;
+      avatar?: string;
+      currentPassword?: string;
+      newPassword?: string;
+      language?: 'fa' | 'en';
+    };
+
+    const cleanName = String(name || '').trim();
+    if (!cleanName) {
+      return res.status(400).json({ error: 'نام نمایشی نمی‌تواند خالی باشد.' });
+    }
+
+    const rawEmail = String(email || '').trim();
+    const rawPhone = String(phone || '').trim();
+    const parsedContact = parseContactInfo(undefined, rawEmail || undefined, rawPhone || undefined);
+    if (rawEmail && !parsedContact.email) {
+      return res.status(400).json({ error: 'فرمت آدرس ایمیل وارد شده معتبر نیست.' });
+    }
+
+    const cleanNewPass = String(newPassword || '').trim();
+    if (cleanNewPass && cleanNewPass.length < 4) {
+      return res.status(400).json({ error: 'رمز عبور جدید باید حداقل ۴ کاراکتر باشد.' });
+    }
+
+    const found = serverUsers.find(
+      (u) => u.id === session.userId || (session.username && u.username === session.username)
+    );
+    const previousName = found?.name || '';
+
+    if (found) {
+      if (parsedContact.email) {
+        const emailConflict = serverUsers.find(
+          (u) => u.id !== found.id && u.email && u.email.toLowerCase() === parsedContact.email
+        );
+        if (emailConflict) {
+          return res.status(409).json({
+            error: 'این آدرس ایمیل قبلاً برای حساب دیگری ثبت شده است.',
+          });
+        }
+      }
+      if (parsedContact.phone) {
+        const phoneConflict = serverUsers.find(
+          (u) => u.id !== found.id && u.phone && u.phone === parsedContact.phone
+        );
+        if (phoneConflict) {
+          return res.status(409).json({
+            error: 'این شماره تماس قبلاً برای حساب دیگری ثبت شده است.',
+          });
+        }
+      }
+
+      if (cleanNewPass) {
+        const cleanCurrent = String(currentPassword || '').trim();
+        if (!cleanCurrent || !verifyPasswordServer(cleanCurrent, found.passwordHash)) {
+          return res.status(403).json({
+            error: 'رمز عبور فعلی نادرست است.',
+          });
+        }
+        found.passwordHash = hashPasswordServer(cleanNewPass);
+      }
+
+      found.name = cleanName;
+      found.email = rawEmail ? parsedContact.email : undefined;
+      found.phone = rawPhone ? parsedContact.phone : undefined;
+      if (language === 'fa' || language === 'en') {
+        found.language = language;
+      }
+      savePersistedUsers(serverUsers);
+    }
+
+    const safeAvatar =
+      typeof avatar === 'string' && avatar.trim() && avatar.length <= 280_000
+        ? avatar.trim()
+        : undefined;
+
+    const now = new Date().toISOString();
+    const touchedHomes: string[] = [];
+    Object.values(homeSyncStore).forEach((bundle) => {
+      if (!userCanAccessServerHome(bundle.homeId, session)) return;
+      let changed = false;
+
+      if (bundle.home && bundle.home.ownerId === session.userId && bundle.home.ownerName !== cleanName) {
+        bundle.home = { ...bundle.home, ownerName: cleanName };
+        changed = true;
+      }
+
+      const sessionEmail = (session.email || '').toLowerCase();
+      if (Array.isArray(bundle.members)) {
+        bundle.members = bundle.members.map((m: any) => {
+          const matchesId = m?.id === session.userId;
+          const matchesEmail =
+            Boolean(sessionEmail) &&
+            typeof m?.email === 'string' &&
+            m.email.toLowerCase() === sessionEmail;
+          const matchesName =
+            Boolean(previousName) &&
+            typeof m?.name === 'string' &&
+            m.name.trim().toLowerCase() === previousName.trim().toLowerCase();
+          if (matchesId || matchesEmail || matchesName) {
+            changed = true;
+            return {
+              ...m,
+              name: cleanName,
+              email: rawEmail ? parsedContact.email : m.email,
+              phone: rawPhone ? parsedContact.phone : m.phone,
+              avatar: safeAvatar !== undefined ? safeAvatar : m.avatar,
+            };
+          }
+          return m;
+        });
+      }
+
+      if (parsedContact.email && Array.isArray(bundle.allowedIdentifiers)) {
+        if (!bundle.allowedIdentifiers.includes(parsedContact.email)) {
+          bundle.allowedIdentifiers.push(parsedContact.email);
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        bundle.updatedAt = now;
+        bundle.updatedByUserId = session.userId;
+        touchedHomes.push(bundle.homeId);
+      }
+    });
+
+    if (touchedHomes.length > 0) {
+      savePersistedHomeSyncStore(homeSyncStore);
+      touchedHomes.forEach((hId) => {
+        broadcastSseEvent(hId, 'home_sync', {
+          homeId: hId,
+          updatedAt: now,
+          updatedByUserId: session.userId,
+        });
+      });
+    }
+
+    const updatedToken = signSessionToken({
+      id: found?.id || session.userId,
+      username: found?.username || session.username,
+      email: found ? found.email : parsedContact.email || session.email,
+    });
+
+    return res.json({
+      success: true,
+      userContact: {
+        email: found ? found.email : parsedContact.email || session.email,
+        phone: found ? found.phone : parsedContact.phone,
+      },
+      session: {
+        userId: found?.id || session.userId,
+        name: cleanName,
+        username: found?.username || session.username,
+        identifier: found?.username || session.username,
+        language: found?.language || (language === 'en' ? 'en' : 'fa'),
+        loggedInAt: now,
+        token: updatedToken,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Profile update failed', details: err?.message || String(err) });
+  }
+});
+
 app.post('/api/invites/create', (req, res) => {
   try {
+    const session = verifyBearerSession(req);
     const { code, homeId, homeName, role, relation, invitedName, createdByName } = req.body as Partial<ServerInviteRecord>;
     const normalizedCode = String(code || `HY-${Math.random().toString(36).substring(2, 10)}`).trim();
 
@@ -1089,6 +1895,14 @@ app.post('/api/invites/create', (req, res) => {
     };
 
     serverInvites.set(normalizedCode, record);
+    savePersistedInvites(serverInvites);
+
+    // Ensure creator/home sync store allows invited user access once created
+    if (session && homeSyncStore[record.homeId] && !homeSyncStore[record.homeId].allowedUserIds.includes(session.userId)) {
+      homeSyncStore[record.homeId].allowedUserIds.push(session.userId);
+      savePersistedHomeSyncStore(homeSyncStore);
+    }
+
     return res.json({ success: true, invite: record });
   } catch (err: any) {
     return res.status(500).json({ error: 'Invite creation failed', details: err?.message || String(err) });
@@ -1113,6 +1927,7 @@ app.get('/api/invites/:code', (req, res) => {
 });
 
 app.post('/api/invites/redeem', (req, res) => {
+  const session = verifyBearerSession(req);
   const code = String(req.body?.code || '').trim();
   let matchedKey = code;
   let invite = serverInvites.get(code);
@@ -1130,6 +1945,27 @@ app.post('/api/invites/redeem', (req, res) => {
   }
   invite.redeemedCount += 1;
   serverInvites.set(matchedKey, invite);
+  savePersistedInvites(serverInvites);
+
+  // Grant the redeeming authenticated user access to this home's server sync bundle
+  if (session && homeSyncStore[invite.homeId]) {
+    const bundle = homeSyncStore[invite.homeId];
+    if (!bundle.allowedUserIds.includes(session.userId)) {
+      bundle.allowedUserIds.push(session.userId);
+    }
+    collectIdentifiersForSession(session).forEach((ident) => {
+      if (!bundle.allowedIdentifiers.includes(ident)) {
+        bundle.allowedIdentifiers.push(ident);
+      }
+    });
+    savePersistedHomeSyncStore(homeSyncStore);
+    broadcastSseEvent(invite.homeId, 'home_sync', {
+      homeId: invite.homeId,
+      updatedAt: new Date().toISOString(),
+      updatedByUserId: session.userId,
+    });
+  }
+
   return res.json({ success: true, invite });
 });
 
@@ -1157,6 +1993,7 @@ app.patch('/api/invites/:code', (req, res) => {
     role: role || invite.role,
   };
   serverInvites.set(matchedKey, updated);
+  savePersistedInvites(serverInvites);
   return res.json({ success: true, invite: updated });
 });
 
@@ -1164,15 +2001,146 @@ app.delete('/api/invites/:code', (req, res) => {
   const code = String(req.params.code || '').trim();
   if (serverInvites.has(code)) {
     serverInvites.delete(code);
+    savePersistedInvites(serverInvites);
     return res.json({ success: true });
   }
   for (const k of serverInvites.keys()) {
     if (k.toUpperCase() === code.toUpperCase()) {
       serverInvites.delete(k);
+      savePersistedInvites(serverInvites);
       return res.json({ success: true });
     }
   }
   return res.json({ success: true });
+});
+
+// Multi-Device Home Sync Bundle Endpoints for Non-Google (Username/Password) Users
+app.get('/api/sync/homes-bundle', (req, res) => {
+  try {
+    const session = verifyBearerSession(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required to pull synced homes' });
+    }
+
+    const sessionIds = collectIdentifiersForSession(session);
+    const accessibleBundles: ServerHomeBundleRecord[] = [];
+
+    Object.values(homeSyncStore).forEach((bundle) => {
+      if (!bundle || !bundle.homeId) return;
+      const isAllowed =
+        bundle.ownerUserId === session.userId ||
+        (Array.isArray(bundle.allowedUserIds) && bundle.allowedUserIds.includes(session.userId)) ||
+        (Array.isArray(bundle.allowedIdentifiers) &&
+          bundle.allowedIdentifiers.some((id) => sessionIds.includes(String(id).toLowerCase())));
+
+      if (isAllowed) {
+        accessibleBundles.push(bundle);
+      }
+    });
+
+    accessibleBundles.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+
+    return res.json({
+      success: true,
+      bundles: accessibleBundles,
+      serverTimestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to load synced homes', details: err?.message || String(err) });
+  }
+});
+
+app.post('/api/sync/homes-bundle', (req, res) => {
+  try {
+    const session = verifyBearerSession(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required to push synced homes' });
+    }
+
+    const incomingBundles = Array.isArray(req.body?.bundles) ? req.body.bundles : [];
+    const now = new Date().toISOString();
+    const updatedHomeIds: string[] = [];
+
+    incomingBundles.forEach((incoming: any) => {
+      const homeId = String(incoming?.homeId || '').trim();
+      if (!homeId || !/^[a-zA-Z0-9_\-]{1,128}$/.test(homeId)) return;
+
+      const existing = homeSyncStore[homeId];
+      if (existing && !userCanAccessServerHome(homeId, session)) {
+        return;
+      }
+
+      const allowedUserIds = new Set<string>(existing?.allowedUserIds || []);
+      const allowedIdentifiers = new Set<string>(existing?.allowedIdentifiers || []);
+
+      allowedUserIds.add(existing?.ownerUserId || session.userId);
+      allowedUserIds.add(session.userId);
+      collectIdentifiersForSession(session).forEach((ident) => allowedIdentifiers.add(ident));
+
+      const membersList: Array<Record<string, any>> = Array.isArray(incoming?.members) ? incoming.members : [];
+      membersList.forEach((m) => {
+        if (!m || typeof m !== 'object') return;
+        const candidates = [m.userId, m.id, m.username, m.identifier, m.email, m.phone]
+          .map((v) => String(v || '').trim().toLowerCase())
+          .filter(Boolean);
+        candidates.forEach((c) => {
+          allowedIdentifiers.add(c);
+          const matchedUser = findServerUserByIdentifier(c);
+          if (matchedUser) {
+            allowedUserIds.add(matchedUser.id);
+          }
+        });
+        if (typeof m.userId === 'string' && m.userId.trim()) {
+          allowedUserIds.add(m.userId.trim());
+        }
+      });
+
+      const incomingUpdatedAt = typeof incoming?.updatedAt === 'string' ? incoming.updatedAt : now;
+      if (existing && existing.updatedAt && incomingUpdatedAt < existing.updatedAt && incoming?.forceOverwrite !== true) {
+        // Still merge access control list even if client payload is older
+        existing.allowedUserIds = Array.from(allowedUserIds);
+        existing.allowedIdentifiers = Array.from(allowedIdentifiers);
+        return;
+      }
+
+      const dataByCollection =
+        incoming?.dataByCollection && typeof incoming.dataByCollection === 'object'
+          ? incoming.dataByCollection
+          : {};
+
+      homeSyncStore[homeId] = {
+        homeId,
+        ownerUserId: existing?.ownerUserId || String(incoming?.home?.ownerId || session.userId),
+        allowedUserIds: Array.from(allowedUserIds),
+        allowedIdentifiers: Array.from(allowedIdentifiers),
+        home: incoming?.home && typeof incoming.home === 'object' ? incoming.home : { id: homeId },
+        members: membersList,
+        dataByCollection,
+        updatedAt: now,
+        updatedByUserId: session.userId,
+      };
+      updatedHomeIds.push(homeId);
+    });
+
+    if (updatedHomeIds.length > 0) {
+      savePersistedHomeSyncStore(homeSyncStore);
+      updatedHomeIds.forEach((hId) => {
+        broadcastSseEvent(hId, 'home_sync', {
+          homeId: hId,
+          updatedAt: now,
+          updatedByUserId: session.userId,
+        });
+      });
+    }
+
+    return res.json({
+      success: true,
+      updatedHomeIds,
+      serverTimestamp: now,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to save synced homes', details: err?.message || String(err) });
+  }
 });
 
 // Deterministic Persian/English Shopping List & Receipt Text Parser
@@ -1330,14 +2298,12 @@ ${rawText?.trim() ? `\nمتن تکمیلی یا لیست:\n${rawText.trim()}` : 
 
         parts.push({ text: promptText });
 
-        let receiptTimer: ReturnType<typeof setTimeout> | undefined;
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          receiptTimer = setTimeout(() => reject(new Error('Receipt scan timeout')), 30000);
-        });
-
-        const aiPromise = ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+        const response: any = await generateContentResilient(ai, {
+          primaryModel: 'gemini-4-hydrogen',
+          fallbackModel: 'gemini-3.1-flash-lite',
           contents: { parts },
+          primaryTimeoutMs: 22000,
+          fallbackTimeoutMs: 22000,
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             responseMimeType: 'application/json',
@@ -1375,13 +2341,6 @@ ${rawText?.trim() ? `\nمتن تکمیلی یا لیست:\n${rawText.trim()}` : 
             },
           },
         });
-
-        let response: any;
-        try {
-          response = await Promise.race([aiPromise, timeoutPromise]);
-        } finally {
-          if (receiptTimer) clearTimeout(receiptTimer);
-        }
         const parsed = JSON.parse((response.text ?? '{}').trim());
         const extracted = Array.isArray(parsed.items) ? parsed.items : [];
         const unreadableRows = Array.isArray(parsed.unreadableRows)
@@ -1423,8 +2382,8 @@ ${rawText?.trim() ? `\nمتن تکمیلی یا لیست:\n${rawText.trim()}` : 
           items: normalizedItems,
           unreadableRows,
         });
-      } catch (aiErr) {
-        console.warn('Gemini receipt scan fallback activated:', aiErr);
+      } catch {
+        // Handled by local parser fallback when text is supplied
       }
     }
 
@@ -1584,13 +2543,12 @@ ${rawBarcode?.trim() ? `\nبارکد یا متن تکمیلی:\n${rawBarcode.tri
             },
           ];
 
-          let billTimer: ReturnType<typeof setTimeout> | undefined;
-          const timeoutPromise = new Promise<never>((_, reject) => {
-            billTimer = setTimeout(() => reject(new Error('Bill scan timeout')), 30000);
-          });
-          const aiPromise = ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
+          const response: any = await generateContentResilient(ai, {
+            primaryModel: 'gemini-4-hydrogen',
+            fallbackModel: 'gemini-3.1-flash-lite',
             contents: { parts },
+            primaryTimeoutMs: 22000,
+            fallbackTimeoutMs: 22000,
             config: {
               thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               responseMimeType: 'application/json',
@@ -1610,13 +2568,6 @@ ${rawBarcode?.trim() ? `\nبارکد یا متن تکمیلی:\n${rawBarcode.tri
               },
             },
           });
-
-          let response: any;
-          try {
-            response = await Promise.race([aiPromise, timeoutPromise]);
-          } finally {
-            if (billTimer) clearTimeout(billTimer);
-          }
           const parsed = JSON.parse((response.text ?? '{}').trim());
 
           // Cross-check with deterministic Iranian 26-digit decoder when digits are present
@@ -1644,8 +2595,8 @@ ${rawBarcode?.trim() ? `\nبارکد یا متن تکمیلی:\n${rawBarcode.tri
             },
           });
         }
-      } catch (aiErr) {
-        console.warn('Gemini bill scan fallback activated:', aiErr);
+      } catch {
+        // Handled by deterministic barcode decoder fallback when numeric barcode is supplied
       }
     }
 
@@ -1672,17 +2623,18 @@ ${rawBarcode?.trim() ? `\nبارکد یا متن تکمیلی:\n${rawBarcode.tri
   }
 });
 
-// Extract structured voice/text commands for creating tasks, shopping items, reminders, expenses, or maintenance tickets
-const parsePersianAssistantAction = (
-  userPrompt: string,
-  members: Array<{ id?: string; name?: string }> = []
-): {
+// Extract structured voice/text commands for single auto-actions + multi-item quick-confirmation cards (finance & calendar)
+type ParsedAssistantAction = {
   type:
     | 'create_task'
     | 'create_shopping'
     | 'create_reminder'
     | 'create_expense'
-    | 'create_maintenance';
+    | 'create_maintenance'
+    | 'set_budget'
+    | 'create_recurring'
+    | 'create_calendar_note';
+  label?: string;
   task?: {
     title: string;
     priority: 'low' | 'normal' | 'medium' | 'high' | 'urgent';
@@ -1699,12 +2651,14 @@ const parsePersianAssistantAction = (
     title: string;
     type: 'bill' | 'maintenance' | 'warranty' | 'document' | 'shopping' | 'task' | 'installment' | 'vehicle';
     urgency: 'normal' | 'urgent';
+    dueDate?: string;
     description?: string;
   };
   expense?: {
     title: string;
     amount: number;
     category: string;
+    date?: string;
     notes?: string;
   };
   maintenance?: {
@@ -1712,20 +2666,140 @@ const parsePersianAssistantAction = (
     priority: 'low' | 'normal' | 'high' | 'urgent';
     description?: string;
   };
-} | null => {
-  const text = userPrompt.trim();
-  if (!text) return null;
+  budget?: {
+    monthlyLimit: number;
+    month?: string;
+  };
+  recurring?: {
+    title: string;
+    kind: 'bill' | 'expense';
+    category: string;
+    amount: number;
+    dayOfMonth: number;
+  };
+  calendarNote?: {
+    date?: string;
+    dayOffset?: number;
+    eventTitle: string;
+    note: string;
+  };
+};
 
-  // Normalize Persian digits to English
-  const normalized = text
+const parseAmountToman = (str: string): number => {
+  const match = str.match(/(\d[\d,\.]*)\s*(میلیون|میلیارد|تومان|تومن|هزار)?/);
+  if (!match) return 0;
+  const rawNum = Number(match[1].replace(/,/g, '')) || 0;
+  const unitWord = match[2] || '';
+  if (unitWord === 'میلیارد') return Math.round(rawNum * 1000000000);
+  if (unitWord === 'میلیون') return Math.round(rawNum * 1000000);
+  if (unitWord === 'هزار') return Math.round(rawNum * 1000);
+  return Math.round(rawNum);
+};
+
+const extractJalaliDateToken = (str: string): { date?: string; dayOffset?: number } => {
+  const explicit = str.match(/(14\d{2})[\/\-](0?[1-9]|1[0-2])[\/\-](0?[1-9]|[12]\d|3[01])/);
+  if (explicit) {
+    const y = explicit[1];
+    const m = explicit[2].padStart(2, '0');
+    const d = explicit[3].padStart(2, '0');
+    return { date: `${y}/${m}/${d}` };
+  }
+  if (/پس‌فردا|پس فردا/.test(str)) return { dayOffset: 2 };
+  if (/فردا/.test(str)) return { dayOffset: 1 };
+  if (/امروز/.test(str)) return { dayOffset: 0 };
+  return {};
+};
+
+const parseSinglePersianCommandClause = (
+  clause: string,
+  members: Array<{ id?: string; name?: string }> = []
+): ParsedAssistantAction | null => {
+  const normalized = clause
+    .trim()
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  if (!normalized || normalized.length < 3) return null;
+
+  // A. Monthly Budget setting intent (e.g. "سقف بودجه این ماه را ۲۰ میلیون تومان بگذار")
+  if (/(بودجه|سقف بودجه|سقف هزینه|تنظیم بودجه)/.test(normalized) && /\d/.test(normalized) && !/(تحلیل|گزارش|وضعیت|چقدر|پیش‌بینی|پیش بینی)/.test(normalized)) {
+    const limit = parseAmountToman(normalized);
+    if (limit >= 10000) {
+      return {
+        type: 'set_budget',
+        label: `تنظیم سقف بودجه ماهانه: ${limit.toLocaleString('en-US')} تومان`,
+        budget: {
+          monthlyLimit: limit,
+        },
+      };
+    }
+  }
+
+  // B. Recurring monthly template intent (e.g. "قبض اینترنت ماهانه ۴۰۰ هزار تومان روز ۱۵ ام ثبت کن" or "هزینه ثابت شارژ ساختمان ماهانه ...")
+  if (/(تکرارشونده|هر ماه|ماهانه|ثابت ماهانه)/.test(normalized) && /(ثبت|اضافه|ایجاد|تنظیم|بگذار|تعریف)/.test(normalized) && /\d/.test(normalized)) {
+    const amount = parseAmountToman(normalized);
+    if (amount > 0) {
+      const dayMatch = normalized.match(/روز\s*(\d{1,2})/);
+      const dayOfMonth = dayMatch ? Math.min(29, Math.max(1, Number(dayMatch[1]))) : 1;
+      const isBill = /(قبض|برق|آب|گاز|تلفن|اینترنت|شارژ)/.test(normalized);
+      const category = /برق/.test(normalized)
+        ? 'electricity'
+        : /آب/.test(normalized)
+          ? 'water'
+          : /گاز/.test(normalized)
+            ? 'gas'
+            : /اینترنت|تلفن|موبایل/.test(normalized)
+              ? 'internet'
+              : /شارژ/.test(normalized)
+                ? 'building_charge'
+                : isBill
+                  ? 'other'
+                  : 'utilities';
+      const title = normalized
+        .replace(/(هر ماه|ماهانه|تکرارشونده|ثابت ماهانه|ثبت کن|اضافه کن|ایجاد کن|تنظیم کن|بگذار|تعریف کن)/g, '')
+        .replace(/روز\s*\d{1,2}(ام|م)?/g, '')
+        .replace(/(\d[\d,\.]*)\s*(میلیون|میلیارد|تومان|تومن|هزار)?/g, '')
+        .replace(/\s+/g, ' ')
+        .trim() || (isBill ? 'قبض تکرارشونده ماهانه' : 'هزینه ثابت ماهانه');
+
+      return {
+        type: 'create_recurring',
+        label: `تعریف الگوی تکرارشونده «${title}» (${amount.toLocaleString('en-US')} تومان · روز ${dayOfMonth})`,
+        recurring: {
+          title,
+          kind: isBill ? 'bill' : 'expense',
+          category,
+          amount,
+          dayOfMonth,
+        },
+      };
+    }
+  }
+
+  // C. Calendar Note intent (e.g. "یادداشت تقویم برای فردا تماس با تعمیرکار پکیج")
+  if (/(یادداشت تقویم|در تقویم بنویس|روی تقویم|یادداشت روز|نوت تقویم|یادداشت تاریخ)/.test(normalized)) {
+    const dateInfo = extractJalaliDateToken(normalized);
+    const noteBody = normalized
+      .replace(/(یادداشت تقویم|در تقویم بنویس|روی تقویم|یادداشت روز|نوت تقویم|یادداشت تاریخ|برای|بابت|در تاریخ|امروز|فردا|پس‌فردا|پس فردا|ثبت کن|بنویس|اضافه کن)/g, ' ')
+      .replace(/(14\d{2})[\/\-](0?[1-9]|1[0-2])[\/\-](0?[1-9]|[12]\d|3[01])/g, '')
+      .replace(/\s+/g, ' ')
+      .trim() || 'یادداشت رویداد تقویم';
+    return {
+      type: 'create_calendar_note',
+      label: `ثبت یادداشت در تقویم: ${noteBody}`,
+      calendarNote: {
+        date: dateInfo.date,
+        dayOffset: dateInfo.dayOffset ?? (dateInfo.date ? undefined : 0),
+        eventTitle: noteBody.slice(0, 60),
+        note: noteBody,
+      },
+    };
+  }
 
   // 1. Shopping command intent
   const isShoppingCmd =
     /(به لیست خرید|لیست خرید|سبد خرید|خرید اضافه|باید بخر|لازم دار|بخرم|بخریم|خریدنی)/i.test(
       normalized
-    ) && !/وظیفه|یادآور|هزینه|تراکنش/.test(normalized);
+    ) && !/وظیفه|یادآور|هزینه|تراکنش|بودجه|تقویم/.test(normalized);
 
   if (isShoppingCmd) {
     const normalizeSpokenNumbers = (str: string) =>
@@ -1775,57 +2849,51 @@ const parsePersianAssistantAction = (
         });
         return {
           type: 'create_shopping',
+          label: `افزودن ${shoppingItems.length} قلم به لیست خرید`,
           shoppingItems,
         };
       }
     }
   }
 
-  // 2. Expense recording command intent (e.g. "ثبت هزینه ۵۰۰ هزار تومان تعمیر شیرآلات" or "۲۰۰۰۰۰ تومان خرج سوپرمارکت کردم")
+  // 2. Expense recording command intent
   const isExpenseCmd =
     /(ثبت هزینه|ثبت تراکنش|ثبت مخارج|هزینه جدید|خرج کردم|پرداخت کردم)/.test(normalized) &&
-    !/پیش‌بینی|بودجه|تحلیل/.test(normalized);
+    !/پیش‌بینی|تحلیل/.test(normalized);
   if (isExpenseCmd) {
-    const amountMatch = normalized.match(/(\d[\d,\.]*)\s*(میلیون|تومان|تومن|هزار)?/);
-    if (amountMatch) {
-      const rawNum = Number(amountMatch[1].replace(/,/g, '')) || 0;
-      const unitWord = amountMatch[2] || '';
-      const amount =
-        unitWord === 'میلیون'
-          ? Math.round(rawNum * 1000000)
-          : unitWord === 'هزار'
-            ? Math.round(rawNum * 1000)
-            : Math.round(rawNum);
-      if (amount > 0) {
-        const cleanedTitle = normalized
-          .replace(/(ثبت هزینه|ثبت تراکنش|ثبت مخارج|هزینه جدید|خرج کردم|پرداخت کردم)/g, '')
-          .replace(/(\d[\d,\.]*)\s*(میلیون|تومان|تومن|هزار)?/g, '')
-          .replace(/(بابت|برای|به مبلغ|تومان|تومن|در|را|رو)/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim() || 'هزینه ثبت‌شده توسط دستیار';
-        const category = /قبض|برق|آب|گاز/.test(normalized)
-          ? 'utilities'
-          : /شارژ/.test(normalized)
-            ? 'building_charge'
-            : /تعمیر|سرویس|خودرو|تعویض/.test(normalized)
-              ? 'maintenance'
-              : /میوه|نان|شیر|سوپرمارکت|غذا|گوشت/.test(normalized)
-                ? 'groceries'
-                : /اینترنت|موبایل/.test(normalized)
-                  ? 'internet_comms'
-                  : /بیمه|قسط|وام/.test(normalized)
-                    ? 'taxes_insurance'
-                    : 'other';
-        return {
-          type: 'create_expense',
-          expense: {
-            title: cleanedTitle,
-            amount,
-            category,
-            notes: 'ثبت مستقیم از گفتگوی دستیار هوشمند',
-          },
-        };
-      }
+    const amount = parseAmountToman(normalized);
+    if (amount > 0) {
+      const cleanedTitle = normalized
+        .replace(/(ثبت هزینه|ثبت تراکنش|ثبت مخارج|هزینه جدید|خرج کردم|پرداخت کردم)/g, '')
+        .replace(/(\d[\d,\.]*)\s*(میلیون|میلیارد|تومان|تومن|هزار)?/g, '')
+        .replace(/(بابت|برای|به مبلغ|تومان|تومن|در|را|رو)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || 'هزینه ثبت‌شده توسط دستیار';
+      const category = /قبض|برق|آب|گاز/.test(normalized)
+        ? 'utilities'
+        : /شارژ/.test(normalized)
+          ? 'building_charge'
+          : /تعمیر|سرویس|خودرو|تعویض/.test(normalized)
+            ? 'maintenance'
+            : /میوه|نان|شیر|سوپرمارکت|غذا|گوشت/.test(normalized)
+              ? 'groceries'
+              : /اینترنت|موبایل/.test(normalized)
+                ? 'internet_comms'
+                : /بیمه|قسط|وام/.test(normalized)
+                  ? 'taxes_insurance'
+                  : 'other';
+      const dateInfo = extractJalaliDateToken(normalized);
+      return {
+        type: 'create_expense',
+        label: `ثبت هزینه «${cleanedTitle}» (${amount.toLocaleString('en-US')} تومان)`,
+        expense: {
+          title: cleanedTitle,
+          amount,
+          category,
+          date: dateInfo.date,
+          notes: 'ثبت مستقیم از گفتگوی دستیار هوشمند',
+        },
+      };
     }
   }
 
@@ -1833,12 +2901,14 @@ const parsePersianAssistantAction = (
   const isReminderCmd =
     /(ثبت یادآور|تنظیم یادآور|یادآور جدید|یادآوری کن|هشدار ثبت کن|سررسید ثبت کن)/.test(normalized);
   if (isReminderCmd) {
+    const dateInfo = extractJalaliDateToken(normalized);
     const remTitle = normalized
       .replace(
         /^(لطفاً|لطفا|میشه)?\s*(یک|یه)?\s*(ثبت یادآور|تنظیم یادآور|یادآور جدید|یادآور|یادآوری کن|هشدار ثبت کن|سررسید ثبت کن)\s*(برای|بابت)?\s*[:：-]?\s*/i,
         ''
       )
       .replace(/(رو|را)?\s*(ثبت کن|اضافه کن|بزار|تنظیم کن)$/i, '')
+      .replace(/(14\d{2})[\/\-](0?[1-9]|1[0-2])[\/\-](0?[1-9]|[12]\d|3[01])/g, '')
       .trim();
     if (remTitle.length >= 2) {
       const remType: 'bill' | 'maintenance' | 'warranty' | 'document' | 'shopping' | 'task' | 'installment' | 'vehicle' =
@@ -1857,10 +2927,12 @@ const parsePersianAssistantAction = (
                     : 'task';
       return {
         type: 'create_reminder',
+        label: `ثبت یادآور «${remTitle}»`,
         reminder: {
           title: remTitle,
           type: remType,
           urgency: /فوری|مهم|امروز/.test(normalized) ? 'urgent' : 'normal',
+          dueDate: dateInfo.date,
           description: 'ثبت‌شده توسط دستیار هوشمند',
         },
       };
@@ -1881,6 +2953,7 @@ const parsePersianAssistantAction = (
     if (issueTitle.length >= 2) {
       return {
         type: 'create_maintenance',
+        label: `ثبت گزارش تعمیر «${issueTitle}»`,
         maintenance: {
           title: issueTitle,
           priority: /فوری|اورژانسی|نشتی|برق/.test(normalized) ? 'urgent' : 'high',
@@ -1936,6 +3009,7 @@ const parsePersianAssistantAction = (
 
       return {
         type: 'create_task',
+        label: `ثبت وظیفه «${taskTitle}»`,
         task: {
           title: taskTitle,
           priority,
@@ -1947,6 +3021,60 @@ const parsePersianAssistantAction = (
   }
 
   return null;
+};
+
+const isQuickConfirmActionType = (type: ParsedAssistantAction['type']): boolean =>
+  type === 'create_expense' ||
+  type === 'set_budget' ||
+  type === 'create_recurring' ||
+  type === 'create_calendar_note' ||
+  type === 'create_reminder';
+
+const parsePersianAssistantActions = (
+  userPrompt: string,
+  members: Array<{ id?: string; name?: string }> = []
+): {
+  autoAction: ParsedAssistantAction | null;
+  pendingActions: ParsedAssistantAction[];
+} => {
+  const text = userPrompt.trim();
+  if (!text) return { autoAction: null, pendingActions: [] };
+
+  // Try whole prompt first, and also split multi-clause sentences separated by newline, semicolon, or " و " followed by an action verb
+  const singleWhole = parseSinglePersianCommandClause(text, members);
+  const rawClauses = text
+    .split(/\r?\n|؛|\s+سپس\s+|\s+بعدش\s+|\s+و\s+(?=(?:ثبت|تنظیم|یادآور|یادداشت|سقف|بودجه|هزینه|خرج|خرید|وظیفه|گزارش|در\s+تقویم))/)
+    .map((c) => c.trim())
+    .filter((c) => c.length >= 3);
+
+  const collected: ParsedAssistantAction[] = [];
+  if (rawClauses.length > 1) {
+    rawClauses.forEach((c) => {
+      const parsed = parseSinglePersianCommandClause(c, members);
+      if (parsed) collected.push(parsed);
+    });
+  }
+  if (collected.length === 0 && singleWhole) {
+    collected.push(singleWhole);
+  }
+
+  // Route financial & calendar actions to pendingActions for quick confirmation; keep single routine actions fast unless combined
+  if (collected.length > 1) {
+    return {
+      autoAction: null,
+      pendingActions: collected.map((a, idx) => ({ ...a, id: `act_${Date.now()}_${idx}` }) as any),
+    };
+  }
+  const only = collected[0] || null;
+  if (!only) return { autoAction: null, pendingActions: [] };
+
+  if (isQuickConfirmActionType(only.type)) {
+    return {
+      autoAction: null,
+      pendingActions: [{ ...only, id: `act_${Date.now()}_0` } as any],
+    };
+  }
+  return { autoAction: only, pendingActions: [] };
 };
 
 // Smart Home Assistant AI endpoint
@@ -1972,9 +3100,11 @@ app.post('/api/ai/assistant', async (req, res) => {
     ).trim();
     const ctx = homeContext || {};
     const contextMembers = Array.isArray(ctx.members) ? ctx.members : [];
-    const parsedAction = prompt
-      ? parsePersianAssistantAction(userPrompt, contextMembers)
-      : null;
+    const parsedBundle = prompt
+      ? parsePersianAssistantActions(userPrompt, contextMembers)
+      : { autoAction: null, pendingActions: [] };
+    const parsedAction = parsedBundle.autoAction;
+    const parsedPendingActions = parsedBundle.pendingActions;
 
     // Compute suggested navigation actions based on prompt / context
     const buildSuggestedActions = (text: string) => {
@@ -2007,7 +3137,7 @@ app.post('/api/ai/assistant', async (req, res) => {
       if (/خرید|انبار|موجودی|کمبود|اقلام/.test(combined)) {
         actions.push({ module: 'shopping', label: 'مشاهده لیست خرید و انبارک' });
       }
-      if (/یادآور|سررسید|تقویم|هشدار/.test(combined)) {
+      if (/یادآور|سررسید|تقویم|هشدار|یادداشت/.test(combined)) {
         actions.push({ module: 'reminders', label: 'تقویم یادآورها و هشدارها' });
       }
       if (/وظیفه|کار|مسئول/.test(combined)) {
@@ -2017,90 +3147,87 @@ app.post('/api/ai/assistant', async (req, res) => {
     };
 
     if (ai) {
+      const compactCtx = compactAssistantHomeContext(ctx);
+      const recentHistoryText = Array.isArray(history) && history.length > 0
+        ? history
+            .slice(-6)
+            .map((h) => `${h.sender === 'user' ? 'کاربر' : 'دستیار'}: ${clipText(h.text, 350)}`)
+            .join('\n')
+        : '';
+
+      const systemInstruction = `شما «دستیار هوشمند خانه‌یار» هستید؛ مشاور تخصصی مدیریت خانه و خانواده ایرانی.
+پاسخ‌ها را دقیق، عددی، کاربردی و خوش‌خوان (با بولت‌گذاری و بخش‌های **پررنگ**) و به زبان فارسی روان، کوتاه و مفید بنویسید (مگر اینکه کاربر توضیح کامل بخواهد).
+اگر کاربر تصویر یا پیام صوتی فرستاد، دقیق بررسی کنید؛ برای پیام صوتی در انتهای پاسخ <!--TRANSCRIPT:متن گفتار کاربر--> بگذارید.
+برای عملیات مالی (هزینه، بودجه، الگوی تکرارشونده) یا تقویم (یادآور، یادداشت تقویم) و نیز عملیات چندتایی، تگ <!--ACTIONS:[...]--> بگذارید؛ برای تک‌عملیات ساده (وظیفه، خرید، خرابی) از <!--ACTION:{...}--> استفاده کنید:
+- {"type":"create_expense","label":"عنوان","expense":{"title":"عنوان","amount":250000,"category":"other","date":"۱۴۰۵/۰۹/۰۱"}}
+- {"type":"set_budget","label":"تنظیم بودجه","budget":{"monthlyLimit":20000000}}
+- {"type":"create_recurring","label":"الگوی ماهانه","recurring":{"title":"اینترنت","kind":"bill","category":"internet","amount":400000,"dayOfMonth":15}}
+- {"type":"create_calendar_note","label":"یادداشت تقویم","calendarNote":{"dayOffset":1,"eventTitle":"عنوان","note":"متن"}}
+- {"type":"create_reminder","label":"یادآور","reminder":{"title":"عنوان","type":"bill","urgency":"urgent","description":"توضیح"}}
+- {"type":"create_task","label":"ثبت وظیفه","task":{"title":"عنوان","priority":"normal","assignedToName":""}}
+- {"type":"create_shopping","label":"خرید","shoppingItems":[{"title":"نام کالا","quantity":1,"unit":"عدد","category":"supermarket"}]}
+- {"type":"create_maintenance","label":"ثبت خرابی","maintenance":{"title":"عنوان","priority":"high","description":"توضیح"}}
+وقتی تگ <!--ACTIONS:[...]--> تولید می‌کنید، اطلاع دهید کارت تایید سریع آماده است.
+
+داده‌های خانه:
+${JSON.stringify(compactCtx)}
+${recentHistoryText ? `\nگفتگوی اخیر:\n${recentHistoryText}` : ''}`;
+
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+
+      if (imageDataUrl && imageDataUrl.startsWith('data:')) {
+        if (imageDataUrl.length > 12_000_000) {
+          return res.status(400).json({ error: 'حجم تصویر ارسالی بسیار زیاد است. لطفاً تصویر کوچک‌تری انتخاب کنید.' });
+        }
+        const match = imageDataUrl.match(/^data:([^;]+)(?:;[^,]*)?,(.+)$/);
+        if (match) {
+          parts.push({
+            inlineData: {
+              mimeType: (match[1] || 'image/jpeg').split(';')[0].trim(),
+              data: match[2],
+            },
+          });
+        }
+      }
+
+      if (audioDataUrl && audioDataUrl.startsWith('data:')) {
+        if (audioDataUrl.length > 12_000_000) {
+          return res.status(400).json({ error: 'حجم فایل صوتی ارسالی بسیار زیاد است. لطفاً فایل کوتاه‌تری ارسال کنید.' });
+        }
+        const match = audioDataUrl.match(/^data:([^,;]*)(?:;[^,]*)?;base64,(.+)$/);
+        if (match) {
+          const rawMime = (match[1] || '').split(';')[0].trim();
+          const safeAudioMime =
+            rawMime && !rawMime.includes('octet-stream') ? rawMime : 'audio/webm';
+          parts.push({
+            inlineData: {
+              mimeType: safeAudioMime,
+              data: match[2],
+            },
+          });
+        }
+      }
+
+      parts.push({ text: userPrompt });
+
       try {
-        const recentHistoryText = Array.isArray(history) && history.length > 0
-          ? history
-              .slice(-8)
-              .map((h) => `${h.sender === 'user' ? 'کاربر' : 'دستیار'}: ${h.text}`)
-              .join('\n')
-          : '';
-
-        const systemInstruction = `شما «دستیار هوشمند خانه‌یار (HomeYar Smart Home & Family Advisor)» هستید؛ دستیار متخصص، دقیق، کاربردی و صمیمی مدیریت خانه و خانواده ایرانی.
-
-وظایف اصلی شما:
-۱. تحلیل داده‌های زنده اقامتگاه کاربر که در JSON زیر ارسال شده (شامل لوازم، تعمیرات، قبوض، اقساط و تعهدات ماهانه، خودروها و کیلومتر تعویض روغن/بیمه‌ها، اسناد و مدارک، یادآورها، پیش‌بینی هزینه ماه آینده، وظایف و انبارک) و ارائه پاسخ‌های دقیق، عددی و شخصی‌سازی‌شده.
-۲. عیب‌یابی فنی گام‌به‌گام لوازم خانگی و نکات سرویس خودرو همراه با هشدارهای ایمنی.
-۳. تحلیل بودجه، اقساط، تعهدات ثابت و پیش‌بینی مخارج ماه آینده با راهکارهای عملی صرفه‌جویی.
-۴. اگر کاربر تصویر یا پیام صوتی ارسال کرد، جزئیات صدا/تصویر را با دقت بخوانید یا بشنوید و راه‌حل دقیق بدهید. اگر پیام صوتی ارسال شده است، خلاصه/متن دقیق صحبت کاربر را درون تگ <!--TRANSCRIPT:متن گفتار کاربر--> در انتهای پاسخ بنویسید.
-۵. اگر کاربر درخواست ثبت وظیفه، اقلام خرید، یادآور، هزینه مالی یا گزارش تعمیر داد، در انتهای پاسخ یکی از تگ‌های دقیق زیر را اضافه کنید (فقط هنگام درخواست ثبت):
-<!--ACTION:{"type":"create_task","task":{"title":"عنوان کار","priority":"normal","assignedToName":"نام عضو یا خالی"}}-->
-<!--ACTION:{"type":"create_shopping","shoppingItems":[{"title":"نام کالا","quantity":1,"unit":"عدد","category":"supermarket"}]}-->
-<!--ACTION:{"type":"create_reminder","reminder":{"title":"عنوان یادآور","type":"bill","urgency":"urgent","description":"توضیح"}}-->
-<!--ACTION:{"type":"create_expense","expense":{"title":"عنوان هزینه","amount":250000,"category":"other"}}-->
-<!--ACTION:{"type":"create_maintenance","maintenance":{"title":"عنوان خرابی","priority":"high","description":"توضیح"}}-->
-
-قوانین نگارش:
-- کاملاً به زبان فارسی روان، ساختاریافته با تیترهای **پررنگ**، بولت‌گذاری (•) و شماره‌گذاری واضح بنویسید.
-- مختصر، کاربردی و مستقیم بنویسید و از کلی‌گویی پرهیز کنید.
-
-اطلاعات زنده خانه کاربر:
-${JSON.stringify(ctx)}
-${recentHistoryText ? `\nخلاصه گفتگوی اخیر:\n${recentHistoryText}` : ''}`;
-
-        const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-
-        if (imageDataUrl && imageDataUrl.startsWith('data:')) {
-          const match = imageDataUrl.match(/^data:([^;]+)(?:;[^,]*)?,(.+)$/);
-          if (match) {
-            parts.push({
-              inlineData: {
-                mimeType: (match[1] || 'image/jpeg').split(';')[0].trim(),
-                data: match[2],
-              },
-            });
-          }
-        }
-
-        if (audioDataUrl && audioDataUrl.startsWith('data:')) {
-          const match = audioDataUrl.match(/^data:([^,;]*)(?:;[^,]*)?;base64,(.+)$/);
-          if (match) {
-            const rawMime = (match[1] || '').split(';')[0].trim();
-            const safeAudioMime =
-              rawMime && !rawMime.includes('octet-stream') ? rawMime : 'audio/webm';
-            parts.push({
-              inlineData: {
-                mimeType: safeAudioMime,
-                data: match[2],
-              },
-            });
-          }
-        }
-
-        parts.push({ text: userPrompt });
-
-        let assistantTimer: ReturnType<typeof setTimeout> | undefined;
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          assistantTimer = setTimeout(() => reject(new Error('AI request timeout')), 45000);
-        });
-
-        const aiPromise = ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+        const hasMedia = Boolean(imageDataUrl || audioDataUrl);
+        const response: any = await generateContentResilient(ai, {
+          primaryModel: 'gemini-4-hydrogen',
+          fallbackModel: 'gemini-3.1-flash-lite',
           contents: { parts },
+          primaryTimeoutMs: hasMedia ? 24000 : 18000,
+          fallbackTimeoutMs: 22000,
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             systemInstruction,
           },
         });
 
-        let response: any;
-        try {
-          response = await Promise.race([aiPromise, timeoutPromise]);
-        } finally {
-          if (assistantTimer) clearTimeout(assistantTimer);
-        }
         const rawReplyText: string = response?.text || '';
         if (rawReplyText) {
           let aiAction: any = null;
+          let aiPendingActions: any[] = [];
           let transcriptText = '';
           let cleanReply = rawReplyText;
 
@@ -2110,32 +3237,69 @@ ${recentHistoryText ? `\nخلاصه گفتگوی اخیر:\n${recentHistoryText}
             cleanReply = cleanReply.replace(/<!--TRANSCRIPT:[\s\S]*?-->/g, '').trim();
           }
 
+          const actionsMatch = cleanReply.match(/<!--ACTIONS:([\s\S]*?)-->/);
+          if (actionsMatch && actionsMatch[1]) {
+            try {
+              const arr = JSON.parse(actionsMatch[1].trim());
+              if (Array.isArray(arr)) {
+                aiPendingActions = arr.map((a, idx) => ({ ...a, id: a.id || `act_${Date.now()}_${idx}` }));
+              }
+            } catch {
+              // Ignore malformed tag
+            }
+            cleanReply = cleanReply.replace(/<!--ACTIONS:[\s\S]*?-->/g, '').trim();
+          }
+
           const actionMatch = cleanReply.match(/<!--ACTION:([\s\S]*?)-->/);
           if (actionMatch && actionMatch[1]) {
             try {
-              aiAction = JSON.parse(actionMatch[1].trim());
+              const singleObj = JSON.parse(actionMatch[1].trim());
+              if (singleObj && singleObj.type) {
+                if (isQuickConfirmActionType(singleObj.type) || aiPendingActions.length > 0) {
+                  aiPendingActions.push({ ...singleObj, id: `act_${Date.now()}_single` });
+                } else {
+                  aiAction = singleObj;
+                }
+              }
             } catch {
               // Ignore malformed tag
             }
             cleanReply = cleanReply.replace(/<!--ACTION:[\s\S]*?-->/g, '').trim();
           }
 
-          const transcriptAction =
-            !aiAction && !parsedAction && transcriptText
-              ? parsePersianAssistantAction(transcriptText, contextMembers)
-              : null;
-          const finalAction = aiAction || parsedAction || transcriptAction || undefined;
+          const transcriptBundle =
+            !aiAction && aiPendingActions.length === 0 && !parsedAction && parsedPendingActions.length === 0 && transcriptText
+              ? parsePersianAssistantActions(transcriptText, contextMembers)
+              : { autoAction: null, pendingActions: [] };
+
+          const finalPending =
+            aiPendingActions.length > 0
+              ? aiPendingActions
+              : parsedPendingActions.length > 0
+                ? parsedPendingActions
+                : transcriptBundle.pendingActions;
+
+          const finalAction =
+            finalPending.length > 0
+              ? undefined
+              : aiAction || parsedAction || transcriptBundle.autoAction || undefined;
 
           return res.json({
             reply: cleanReply,
             transcript: transcriptText || undefined,
             source: 'gemini',
             assistantAction: finalAction,
+            pendingActions: finalPending.length > 0 ? finalPending : undefined,
             suggestedActions: buildSuggestedActions(`${transcriptText} ${cleanReply}`),
           });
         }
-      } catch (aiErr) {
-        console.warn('Gemini request encountered an issue, serving data-driven local advisor:', aiErr);
+      } catch (aiErr: any) {
+        if (!parsedAction && parsedPendingActions.length === 0) {
+          const errInfo = getGeminiErrorStatusAndMessage(aiErr);
+          return res.status(errInfo.status).json({
+            error: errInfo.message,
+          });
+        }
       }
     }
 
@@ -2160,7 +3324,14 @@ ${recentHistoryText ? `\nخلاصه گفتگوی اخیر:\n${recentHistoryText}
 
     let fallbackReply = '';
 
-    if (parsedAction?.type === 'create_shopping' && parsedAction.shoppingItems?.length) {
+    if (parsedPendingActions.length > 0) {
+      const bullets = parsedPendingActions
+        .map((a, idx) => `${toFa(idx + 1)}. ${a.label || a.type}`)
+        .join('\n');
+      fallbackReply = `⚡ **عملیات پیشنهادی آماده تایید سریع است:**
+لطفاً موارد زیر را بررسی کرده و برای ثبت نهایی در برنامه روی دکمه **«تایید و ثبت در برنامه»** کلیک کنید:
+${bullets}`;
+    } else if (parsedAction?.type === 'create_shopping' && parsedAction.shoppingItems?.length) {
       const summary = parsedAction.shoppingItems
         .map((it) => `${it.title} (${toFa(it.quantity)} ${it.unit})`)
         .join('، ');
@@ -2175,18 +3346,6 @@ ${recentHistoryText ? `\nخلاصه گفتگوی اخیر:\n${recentHistoryText}
 ${parsedAction.task.assignedToName ? `• **مسئول انجام:** ${parsedAction.task.assignedToName}\n` : ''}• **دسته‌بندی:** ${parsedAction.task.category || 'متفرقه و روزمره'}
 
 این وظیفه در فهرست **وظایف و کارها** ذخیره شد تا در موعد مقرر پیگیری شود.`;
-    } else if (parsedAction?.type === 'create_reminder' && parsedAction.reminder) {
-      fallbackReply = `🔔 **یادآور جدید تنظیم شد:**
-• **عنوان:** ${parsedAction.reminder.title}
-• **اولویت:** ${parsedAction.reminder.urgency === 'urgent' ? 'فوری' : 'عادی'}
-
-این یادآور در تقویم **یادآورها و هشدارها** ثبت شد تا در موعد مقرر به شما یادآوری شود.`;
-    } else if (parsedAction?.type === 'create_expense' && parsedAction.expense) {
-      fallbackReply = `💸 **هزینه مالی ثبت شد:**
-• **بابت:** ${parsedAction.expense.title}
-• **مبلغ:** ${formatToman(parsedAction.expense.amount)}
-
-تراکنش در بخش **امور مالی و بودجه** ذخیره و در محاسبه مخارج ماه اعمال گردید.`;
     } else if (parsedAction?.type === 'create_maintenance' && parsedAction.maintenance) {
       fallbackReply = `🔧 **گزارش خرابی ثبت شد:**
 • **موضوع:** ${parsedAction.maintenance.title}
@@ -2358,7 +3517,8 @@ ${
     return res.json({
       reply: fallbackReply,
       source: 'smart_local_advisor',
-      assistantAction: parsedAction || undefined,
+      assistantAction: parsedPendingActions.length === 0 ? parsedAction || undefined : undefined,
+      pendingActions: parsedPendingActions.length > 0 ? parsedPendingActions : undefined,
       suggestedActions: buildSuggestedActions(fallbackReply),
     });
   } catch (err: any) {
@@ -2366,6 +3526,103 @@ ${
     return res.status(500).json({
       error: 'خطا در ارتباط با سرور دستیار هوشمند.',
       details: err?.message || String(err),
+    });
+  }
+});
+
+const ALLOWED_TTS_VOICES = new Set([
+  'Kore',
+  'Zephyr',
+  'Puck',
+  'Charon',
+  'Fenrir',
+  'Aoede',
+  'Leda',
+]);
+
+app.post('/api/ai/tts', async (req, res) => {
+  try {
+    const rawText = String(req.body?.text || '').trim();
+    const requestedVoice = String(req.body?.voiceName || 'Kore').trim();
+    const requestedStyle = String(
+      req.body?.style || 'Speak naturally, warmly, clearly, and politely at a comfortable pace.'
+    ).trim();
+
+    const cleanedText = rawText
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\*\*|__|~~|`|#+/g, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+      .replace(/[•✓⚡🔧🛒✅📊📦🛡️⚠️📷💡🎙️🛠️🧊🧺💰]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 2400);
+
+    if (!cleanedText) {
+      return res.status(400).json({ error: 'متن معتبر برای تبدیل به گفتار ارسال نشده است.' });
+    }
+
+    if (!ttsAi) {
+      return res.status(503).json({
+        error: 'سرویس تبدیل متن به گفتار در دسترس نیست.',
+        fallbackToBrowser: true,
+      });
+    }
+
+    const safeVoice = ALLOWED_TTS_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
+
+    const ttsResponse: any = await generateContentSingleAttempt(ttsAi, {
+      model: 'gemini-3.8-flash-lite-tts',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: cleanedText,
+              speechMetadata: {
+                style: requestedStyle,
+              },
+            } as any,
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: safeVoice,
+            },
+          },
+        },
+      },
+      timeoutMs: 25000,
+    });
+
+    const inlinePart = ttsResponse?.candidates?.[0]?.content?.parts?.find(
+      (p: any) => p?.inlineData?.data
+    );
+    const audioBase64 = inlinePart?.inlineData?.data;
+    const mimeType = inlinePart?.inlineData?.mimeType || 'audio/wav';
+
+    if (!audioBase64) {
+      return res.status(502).json({
+        error: 'خروجی صوتی از سرویس هوشمند دریافت نشد.',
+        fallbackToBrowser: true,
+      });
+    }
+
+    return res.json({
+      success: true,
+      audioBase64,
+      mimeType,
+      voiceName: safeVoice,
+    });
+  } catch (err: any) {
+    const errInfo = getGeminiErrorStatusAndMessage(err);
+    return res.status(errInfo.status).json({
+      error: errInfo.message,
+      fallbackToBrowser: true,
     });
   }
 });

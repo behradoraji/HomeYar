@@ -1,4 +1,4 @@
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { onAuthStateChanged, updateProfile, User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -48,6 +48,7 @@ import {
   InstallmentPlan,
   Vehicle,
   VehicleServiceLog,
+  RecurringTemplate,
 } from '../types';
 import { normalizePanelTheme, normalizeThemeMode } from '../utils/theme';
 import {
@@ -57,6 +58,7 @@ import {
   readStoredRaw,
   registerCloudActionHooks,
   registerCloudWriteHook,
+  setCloudAuthActiveFlag,
   STORAGE_KEYS,
 } from './storageService';
 
@@ -157,6 +159,7 @@ type SubCollectionName =
   | 'warehouses'
   | 'inventory'
   | 'utilities'
+  | 'recurringTemplates'
   | 'serviceTypes'
   | 'tasks'
   | 'reminders'
@@ -179,6 +182,7 @@ const KEY_TO_SUBCOLLECTION: Record<string, SubCollectionName> = {
   [STORAGE_KEYS.WAREHOUSES]: 'warehouses',
   [STORAGE_KEYS.INVENTORY]: 'inventory',
   [STORAGE_KEYS.UTILITIES]: 'utilities',
+  [STORAGE_KEYS.RECURRING_TEMPLATES]: 'recurringTemplates',
   [STORAGE_KEYS.SERVICE_TYPES]: 'serviceTypes',
   [STORAGE_KEYS.TASKS]: 'tasks',
   [STORAGE_KEYS.REMINDERS]: 'reminders',
@@ -550,8 +554,30 @@ const sanitizeForSubcollection = (
         senderName: clampOptionalStr(n.senderName, 120),
         targetMemberId: clampOptionalStr(n.targetMemberId, 128),
         targetMemberName: clampOptionalStr(n.targetMemberName, 120),
+        targetModule: clampOptionalStr(n.targetModule, 40),
+        targetItemId: clampOptionalStr(n.targetItemId, 128),
         timestamp: clampStr(n.timestamp || new Date().toISOString(), 60),
         type: clampStr(n.type || 'system', 60),
+      });
+    }
+    case 'recurringTemplates': {
+      const rt = item as RecurringTemplate;
+      return stripUndefined({
+        id,
+        homeId,
+        title: clampStr(rt.title || 'هزینه تکرارشونده', 200),
+        kind: rt.kind === 'bill' ? 'bill' : 'expense',
+        category: clampStr(rt.category || 'other', 60),
+        amount: Math.max(0, Number(rt.amount) || 0),
+        dayOfMonth: Math.min(29, Math.max(1, Number(rt.dayOfMonth) || 1)),
+        provider: clampOptionalStr(rt.provider, 120),
+        billingId: clampOptionalStr(rt.billingId, 80),
+        paymentId: clampOptionalStr(rt.paymentId, 80),
+        notes: clampOptionalStr(rt.notes, 1000),
+        autoGenerate: Boolean(rt.autoGenerate),
+        isActive: rt.isActive !== false,
+        lastGeneratedMonth: clampOptionalStr(rt.lastGeneratedMonth, 30),
+        createdAt: clampStr(rt.createdAt || '۱۴۰۳/۰۱/۰۱', 60),
       });
     }
     case 'calendarNotes': {
@@ -1113,6 +1139,31 @@ export const initFirebaseSync = (): (() => void) => {
     onLookupInvite: lookupInviteInFirestore,
     onRedeemInvite: redeemInviteInFirestore,
     onResetCloudData: resetCloudHomesForUser,
+    onRestoreCloudBackup: async () => {
+      const user = auth.currentUser;
+      if (user) {
+        await migrateLocalHomesToFirestore(user);
+      }
+    },
+    onUpdateUserProfile: async (payload) => {
+      const user = auth.currentUser;
+      if (!user) return;
+      try {
+        await updateProfile(user, {
+          displayName: payload.name,
+          ...(payload.avatar && /^https?:\/\//i.test(payload.avatar)
+            ? { photoURL: payload.avatar }
+            : {}),
+        });
+      } catch {
+        // Optional Firebase Auth displayName update
+      }
+      await syncUserPreferencesToCloud(user.uid, {
+        displayName: payload.name,
+        email: payload.email || user.email || undefined,
+        ...(payload.avatar ? { avatar: payload.avatar } : {}),
+      });
+    },
   });
 
   testFirestoreConnection().then((ok) => {
@@ -1121,6 +1172,7 @@ export const initFirebaseSync = (): (() => void) => {
 
   const unsubAuth = onAuthStateChanged(auth, async (user) => {
     cleanupSubListeners();
+    setCloudAuthActiveFlag(Boolean(user));
 
     if (!user) {
       activeHomeDocs = [];
@@ -1143,21 +1195,43 @@ export const initFirebaseSync = (): (() => void) => {
       error: null,
     });
 
-    // Ensure session mirrors signed-in Google account when no local session exists
-    const existingSession = readStoredRaw<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
-    if (!existingSession) {
+    // Ensure session mirrors signed-in Google account and holds a valid server Bearer token for SSE/API auth
+    let existingSession = readStoredRaw<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+    if (!existingSession || existingSession.userId !== user.uid || !existingSession.token) {
       const currentLang = readStoredRaw<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');
+      let serverToken: string | undefined = existingSession?.token;
+      try {
+        const idToken = await user.getIdToken();
+        if (idToken) {
+          const tokenRes = await fetch('/api/auth/google-session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken }),
+          });
+          if (tokenRes.ok) {
+            const tokenData = await tokenRes.json();
+            if (tokenData?.token) serverToken = tokenData.token;
+          }
+        }
+      } catch {
+        // Optional when offline
+      }
+
       const googleSession: AuthSession = {
         userId: user.uid,
-        name: user.displayName || user.email?.split('@')[0] || 'کاربر خانه‌یار',
-        username: (user.email?.split('@')[0] || 'homeyar_user')
-          .toLowerCase()
-          .replace(/[^a-z0-9._-]/g, '_'),
-        identifier: user.email || user.uid,
-        language: currentLang,
-        loggedInAt: new Date().toISOString(),
+        name: existingSession?.name || user.displayName || user.email?.split('@')[0] || 'کاربر خانه‌یار',
+        username:
+          existingSession?.username ||
+          (user.email?.split('@')[0] || 'homeyar_user')
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]/g, '_'),
+        identifier: existingSession?.identifier || user.email || user.uid,
+        language: existingSession?.language || currentLang,
+        loggedInAt: existingSession?.loggedInAt || new Date().toISOString(),
+        token: serverToken,
       };
       mirrorStorageKeyFromCloud(STORAGE_KEYS.AUTH_SESSION, googleSession);
+      existingSession = googleSession;
     }
 
     const currentLang = readStoredRaw<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');

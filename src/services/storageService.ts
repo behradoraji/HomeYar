@@ -30,6 +30,7 @@ import {
   InstallmentPlan,
   Vehicle,
   VehicleServiceLog,
+  RecurringTemplate,
   NavigationModule,
 } from '../types';
 import {
@@ -55,7 +56,13 @@ import {
   INITIAL_VEHICLE_LOGS,
 } from './initialData';
 
-import { addPersianMonths, getTodayPersian } from '../utils/persianDate';
+import {
+  addPersianMonths,
+  formatToPersianDateStr,
+  getDaysUntilPersianDate,
+  getTodayPersian,
+  PERSIAN_MONTHS,
+} from '../utils/persianDate';
 import {
   enqueueStorageChange,
   mirrorSnapshotToServiceWorker,
@@ -74,6 +81,7 @@ const STORAGE_KEYS = {
   SHOPPING: 'homeyar_shopping',
   INVENTORY: 'homeyar_inventory',
   UTILITIES: 'homeyar_utilities',
+  RECURRING_TEMPLATES: 'homeyar_recurring_templates',
   TASKS: 'homeyar_tasks',
   REMINDERS: 'homeyar_reminders',
   CALENDAR_NOTES: 'homeyar_calendar_notes',
@@ -138,6 +146,12 @@ interface CloudActionHooks {
   onLookupInvite?: (code: string) => Promise<InviteToken | null>;
   onRedeemInvite?: (code: string) => Promise<boolean>;
   onResetCloudData?: (cleanHome: Home, ownerMember: FamilyMember | null) => Promise<void>;
+  onRestoreCloudBackup?: () => Promise<void>;
+  onUpdateUserProfile?: (payload: {
+    name: string;
+    email?: string;
+    avatar?: string;
+  }) => Promise<void>;
 }
 let cloudActionHooks: CloudActionHooks = {};
 
@@ -146,6 +160,236 @@ export const registerCloudActionHooks = (hooks: CloudActionHooks) => {
 };
 
 let isMirroringFromCloud = false;
+let isMirroringFromServer = false;
+let cloudAuthActiveFlag = false;
+
+export const setCloudAuthActiveFlag = (active: boolean) => {
+  cloudAuthActiveFlag = active;
+};
+
+export interface ServerSyncStatus {
+  state: 'idle' | 'syncing' | 'synced' | 'error';
+  lastSyncedAt: string | null;
+  homesCount: number;
+  error?: string;
+}
+
+let serverSyncStatus: ServerSyncStatus = {
+  state: 'idle',
+  lastSyncedAt: null,
+  homesCount: 0,
+};
+
+const serverSyncListeners = new Set<(s: ServerSyncStatus) => void>();
+
+export const getServerSyncStatus = (): ServerSyncStatus => serverSyncStatus;
+
+export const subscribeToServerSync = (cb: (s: ServerSyncStatus) => void): (() => void) => {
+  serverSyncListeners.add(cb);
+  cb(serverSyncStatus);
+  return () => {
+    serverSyncListeners.delete(cb);
+  };
+};
+
+const emitServerSyncStatus = (patch: Partial<ServerSyncStatus>) => {
+  serverSyncStatus = { ...serverSyncStatus, ...patch };
+  serverSyncListeners.forEach((fn) => {
+    try {
+      fn(serverSyncStatus);
+    } catch {
+      // Ignore subscriber error
+    }
+  });
+};
+
+const SERVER_SYNCED_COLLECTION_KEYS: Array<[string, string]> = [
+  ['assets', STORAGE_KEYS.ASSETS],
+  ['maintenance', STORAGE_KEYS.MAINTENANCE],
+  ['schedules', STORAGE_KEYS.SCHEDULES],
+  ['transactions', STORAGE_KEYS.TRANSACTIONS],
+  ['budgets', STORAGE_KEYS.BUDGETS],
+  ['documents', STORAGE_KEYS.DOCUMENTS],
+  ['shopping', STORAGE_KEYS.SHOPPING],
+  ['warehouses', STORAGE_KEYS.WAREHOUSES],
+  ['inventory', STORAGE_KEYS.INVENTORY],
+  ['utilities', STORAGE_KEYS.UTILITIES],
+  ['recurringTemplates', STORAGE_KEYS.RECURRING_TEMPLATES],
+  ['serviceTypes', STORAGE_KEYS.SERVICE_TYPES],
+  ['tasks', STORAGE_KEYS.TASKS],
+  ['reminders', STORAGE_KEYS.REMINDERS],
+  ['calendarNotes', STORAGE_KEYS.CALENDAR_NOTES],
+  ['installments', STORAGE_KEYS.INSTALLMENTS],
+  ['vehicles', STORAGE_KEYS.VEHICLES],
+  ['vehicleLogs', STORAGE_KEYS.VEHICLE_LOGS],
+  ['bankCards', STORAGE_KEYS.BANK_CARDS],
+  ['notifications', STORAGE_KEYS.NOTIFICATIONS],
+];
+
+const SERVER_SYNC_MUTATION_KEY_SET = new Set<string>([
+  STORAGE_KEYS.HOMES,
+  STORAGE_KEYS.MEMBERS,
+  ...SERVER_SYNCED_COLLECTION_KEYS.map(([, storageKey]) => storageKey),
+]);
+
+let serverSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+export const pushServerSyncBundle = async (explicitToken?: string): Promise<boolean> => {
+  if (typeof window === 'undefined' || cloudAuthActiveFlag || navigator.onLine === false) {
+    return false;
+  }
+  const session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+  const token = explicitToken || session?.token;
+  if (!token || !session) return false;
+
+  const homes = getHomesForSession(session);
+  if (homes.length === 0) return false;
+
+  const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+  const now = new Date().toISOString();
+
+  const bundles = homes.map((home) => {
+    const members = allMembers.filter((m) => m.homeId === home.id);
+    const dataByCollection: Record<string, any[]> = {};
+    SERVER_SYNCED_COLLECTION_KEYS.forEach(([colName, storageKey]) => {
+      const items = getStored<any[]>(storageKey, []);
+      dataByCollection[colName] = Array.isArray(items)
+        ? items.filter((row) => row?.homeId === home.id)
+        : [];
+    });
+    return {
+      homeId: home.id,
+      home,
+      members,
+      dataByCollection,
+      updatedAt: now,
+    };
+  });
+
+  emitServerSyncStatus({ state: 'syncing', error: undefined });
+  try {
+    const res = await fetch('/api/sync/homes-bundle', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ bundles }),
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    emitServerSyncStatus({
+      state: 'synced',
+      lastSyncedAt: data?.serverTimestamp || now,
+      homesCount: homes.length,
+    });
+    return true;
+  } catch (err: any) {
+    emitServerSyncStatus({
+      state: 'error',
+      error: err?.message || 'خطا در همگام‌سازی بین دستگاه‌ها',
+    });
+    return false;
+  }
+};
+
+export const pullServerSyncBundle = async (explicitToken?: string): Promise<number> => {
+  if (typeof window === 'undefined' || cloudAuthActiveFlag || navigator.onLine === false) {
+    return 0;
+  }
+  const session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+  const token = explicitToken || session?.token;
+  if (!token) return 0;
+
+  emitServerSyncStatus({ state: 'syncing', error: undefined });
+  try {
+    const res = await fetch('/api/sync/homes-bundle', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const bundles: Array<{
+      homeId: string;
+      home: Home;
+      members: FamilyMember[];
+      dataByCollection: Record<string, any[]>;
+      updatedAt?: string;
+    }> = Array.isArray(data?.bundles) ? data.bundles : [];
+
+    if (bundles.length === 0) {
+      emitServerSyncStatus({
+        state: 'synced',
+        lastSyncedAt: data?.serverTimestamp || new Date().toISOString(),
+        homesCount: 0,
+      });
+      return 0;
+    }
+
+    isMirroringFromServer = true;
+    try {
+      const syncedHomeIds = new Set(bundles.map((b) => b.homeId));
+      const localHomes = getStored<Home[]>(STORAGE_KEYS.HOMES, []);
+      const localOnlyHomes = localHomes.filter((h) => h?.id && !syncedHomeIds.has(h.id));
+      const mergedHomes = [...bundles.map((b) => b.home), ...localOnlyHomes];
+      localStorage.setItem(STORAGE_KEYS.HOMES, JSON.stringify(mergedHomes));
+
+      const localMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+      const localOnlyMembers = localMembers.filter((m) => m?.homeId && !syncedHomeIds.has(m.homeId));
+      const mergedMembers = [...bundles.flatMap((b) => b.members || []), ...localOnlyMembers];
+      localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(mergedMembers));
+
+      SERVER_SYNCED_COLLECTION_KEYS.forEach(([colName, storageKey]) => {
+        const localRows = getStored<any[]>(storageKey, []);
+        const localOtherRows = localRows.filter((r) => !r?.homeId || !syncedHomeIds.has(r.homeId));
+        const serverRows = bundles.flatMap((b) => {
+          const arr = b.dataByCollection?.[colName];
+          return Array.isArray(arr) ? arr : [];
+        });
+        localStorage.setItem(storageKey, JSON.stringify([...serverRows, ...localOtherRows]));
+      });
+
+      const currentActive = getStored<string>(STORAGE_KEYS.ACTIVE_HOME_ID, '');
+      const visibleAfterMerge = session ? getHomesForSession(session) : mergedHomes;
+      if (visibleAfterMerge.length > 0 && !visibleAfterMerge.some((h) => h.id === currentActive)) {
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_HOME_ID, JSON.stringify(visibleAfterMerge[0].id));
+      }
+      deduplicateUntouchedDefaultHomes();
+    } finally {
+      isMirroringFromServer = false;
+      mirrorSnapshotToServiceWorker();
+      notifyListeners();
+    }
+
+    emitServerSyncStatus({
+      state: 'synced',
+      lastSyncedAt: data?.serverTimestamp || new Date().toISOString(),
+      homesCount: bundles.length,
+    });
+    return bundles.length;
+  } catch (err: any) {
+    emitServerSyncStatus({
+      state: 'error',
+      error: err?.message || 'خطا در دریافت داده‌های همگام',
+    });
+    return 0;
+  }
+};
+
+const scheduleServerSyncPush = () => {
+  if (typeof window === 'undefined' || cloudAuthActiveFlag) return;
+  const session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+  if (!session?.token) return;
+  if (serverSyncTimer) clearTimeout(serverSyncTimer);
+  serverSyncTimer = setTimeout(() => {
+    void pushServerSyncBundle();
+  }, 600);
+};
 
 export function mirrorStorageKeyFromCloud<T>(key: string, value: T): void {
   isMirroringFromCloud = true;
@@ -183,7 +427,7 @@ function setStored<T>(key: string, value: T): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
     notifyListeners();
-    if (!isSeedingStorage && !isMirroringFromCloud) {
+    if (!isSeedingStorage && !isMirroringFromCloud && !isMirroringFromServer) {
       if (key !== STORAGE_KEYS.ACTIVE_HOME_ID && key !== STORAGE_KEYS.NOTIFICATIONS) {
         enqueueStorageChange(key, 'update');
       }
@@ -193,6 +437,9 @@ function setStored<T>(key: string, value: T): void {
         } catch (err) {
           console.warn('Cloud write hook error:', err);
         }
+      }
+      if (!cloudAuthActiveFlag && SERVER_SYNC_MUTATION_KEY_SET.has(key)) {
+        scheduleServerSyncPush();
       }
     }
   } catch (err) {
@@ -263,6 +510,7 @@ const purgeLegacyDemoCacheIfPresent = () => {
       STORAGE_KEYS.INVENTORY,
       STORAGE_KEYS.WAREHOUSES,
       STORAGE_KEYS.UTILITIES,
+      STORAGE_KEYS.RECURRING_TEMPLATES,
       STORAGE_KEYS.TASKS,
       STORAGE_KEYS.REMINDERS,
       STORAGE_KEYS.BANK_CARDS,
@@ -335,6 +583,9 @@ export const initStorage = () => {
     }
     if (!localStorage.getItem(STORAGE_KEYS.UTILITIES)) {
       setStored(STORAGE_KEYS.UTILITIES, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.RECURRING_TEMPLATES)) {
+      setStored(STORAGE_KEYS.RECURRING_TEMPLATES, []);
     }
     if (!localStorage.getItem(STORAGE_KEYS.TASKS)) {
       setStored(STORAGE_KEYS.TASKS, []);
@@ -446,6 +697,7 @@ export const resetAllDemoData = () => {
     setStored(STORAGE_KEYS.SHOPPING, []);
     setStored(STORAGE_KEYS.INVENTORY, []);
     setStored(STORAGE_KEYS.UTILITIES, []);
+    setStored(STORAGE_KEYS.RECURRING_TEMPLATES, []);
     setStored(STORAGE_KEYS.TASKS, []);
     setStored(STORAGE_KEYS.REMINDERS, []);
     setStored(STORAGE_KEYS.CALENDAR_NOTES, []);
@@ -504,6 +756,7 @@ export const homeHasAnySubRecords = (homeId: string): boolean => {
     STORAGE_KEYS.INVENTORY,
     STORAGE_KEYS.WAREHOUSES,
     STORAGE_KEYS.UTILITIES,
+    STORAGE_KEYS.RECURRING_TEMPLATES,
     STORAGE_KEYS.TASKS,
     STORAGE_KEYS.REMINDERS,
     STORAGE_KEYS.CALENDAR_NOTES,
@@ -902,16 +1155,26 @@ export const updateFamilyMember = (updated: FamilyMember) => {
       previous.name.trim().toLowerCase() === session.name.trim().toLowerCase();
     const matchesByCurrent = Boolean(previous.isCurrentUser || updated.isCurrentUser);
     if (matchesByName || matchesByCurrent) {
-      if (updated.name.trim() && updated.name.trim() !== session.name.trim()) {
+      const nextName = updated.name.trim() || session.name.trim();
+      const nextEmail = updated.email?.trim().toLowerCase();
+      if (nextName !== session.name.trim()) {
         setStored(STORAGE_KEYS.AUTH_SESSION, {
           ...session,
-          name: updated.name.trim(),
+          name: nextName,
         });
-        const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+      }
+      const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+      if (users.some((u) => u.id === session.userId || u.username === session.username)) {
         setStored(
           STORAGE_KEYS.USERS,
           users.map((u) =>
-            u.id === session.userId ? { ...u, name: updated.name.trim() } : u
+            u.id === session.userId || (session.username && u.username === session.username)
+              ? {
+                  ...u,
+                  name: nextName,
+                  email: nextEmail && isValidEmailAddress(nextEmail) ? nextEmail : u.email,
+                }
+              : u
           )
         );
       }
@@ -2190,6 +2453,357 @@ export const deleteVehicleLog = (logId: string) => {
   setStored(STORAGE_KEYS.VEHICLE_LOGS, all);
 };
 
+/* --- RECURRING MONTHLY BILL & EXPENSE TEMPLATES --- */
+const toEngYmDigits = (val: string): string =>
+  val
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+
+export const getCurrentJalaliYearMonthKey = (): string => {
+  const today = getTodayPersian();
+  return `${today.year}/${String(today.month).padStart(2, '0')}`;
+};
+
+export const getRecurringTemplatesByHome = (homeId: string): RecurringTemplate[] => {
+  const all = getStored<RecurringTemplate[]>(STORAGE_KEYS.RECURRING_TEMPLATES, []);
+  return all.filter((t) => t.homeId === homeId);
+};
+
+export const addRecurringTemplate = (
+  tpl: Omit<RecurringTemplate, 'id' | 'createdAt'>
+): RecurringTemplate => {
+  const all = getStored<RecurringTemplate[]>(STORAGE_KEYS.RECURRING_TEMPLATES, []);
+  const newTpl: RecurringTemplate = {
+    ...tpl,
+    dayOfMonth: Math.min(29, Math.max(1, Math.round(tpl.dayOfMonth || 1))),
+    amount: Math.max(0, Math.round(tpl.amount || 0)),
+    id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    createdAt: getTodayPersian().str,
+  };
+  setStored(STORAGE_KEYS.RECURRING_TEMPLATES, [newTpl, ...all]);
+  return newTpl;
+};
+
+export const updateRecurringTemplate = (updated: RecurringTemplate) => {
+  const all = getStored<RecurringTemplate[]>(STORAGE_KEYS.RECURRING_TEMPLATES, []).map((t) =>
+    t.id === updated.id ? updated : t
+  );
+  setStored(STORAGE_KEYS.RECURRING_TEMPLATES, all);
+};
+
+export const deleteRecurringTemplate = (id: string) => {
+  const all = getStored<RecurringTemplate[]>(STORAGE_KEYS.RECURRING_TEMPLATES, []).filter(
+    (t) => t.id !== id
+  );
+  setStored(STORAGE_KEYS.RECURRING_TEMPLATES, all);
+};
+
+export const processDueRecurringTemplates = (
+  homeId: string,
+  options?: { forceCurrentMonth?: boolean }
+): { generatedBills: number; generatedExpenses: number } => {
+  const allTemplates = getStored<RecurringTemplate[]>(STORAGE_KEYS.RECURRING_TEMPLATES, []);
+  const homeTemplates = allTemplates.filter((t) => t.homeId === homeId && t.isActive);
+  if (homeTemplates.length === 0) return { generatedBills: 0, generatedExpenses: 0 };
+
+  const today = getTodayPersian();
+  const currentYm = `${today.year}/${String(today.month).padStart(2, '0')}`;
+  const monthLabel = `${PERSIAN_MONTHS[today.month - 1] || ''} ${today.year}`.trim();
+
+  const existingUtilities = getStored<UtilityService[]>(
+    STORAGE_KEYS.UTILITIES,
+    INITIAL_UTILITY_SERVICES
+  );
+  const existingTransactions = getStored<FinancialTransaction[]>(
+    STORAGE_KEYS.TRANSACTIONS,
+    INITIAL_FINANCIAL_TRANSACTIONS
+  );
+
+  const nextUtilities = [...existingUtilities];
+  const nextTransactions = [...existingTransactions];
+  let generatedBills = 0;
+  let generatedExpenses = 0;
+  const updatedTemplateIds = new Set<string>();
+
+  homeTemplates.forEach((tpl) => {
+    const lastNorm = tpl.lastGeneratedMonth ? toEngYmDigits(tpl.lastGeneratedMonth) : '';
+    if (lastNorm === currentYm) return;
+    if (!options?.forceCurrentMonth && (!tpl.autoGenerate || today.day < tpl.dayOfMonth)) {
+      return;
+    }
+
+    const dueStr = formatToPersianDateStr(
+      today.year,
+      today.month,
+      Math.min(29, Math.max(1, tpl.dayOfMonth || 1))
+    );
+
+    if (tpl.kind === 'bill') {
+      const dupBill = nextUtilities.some(
+        (u) =>
+          u.homeId === homeId &&
+          u.title === tpl.title &&
+          (u.period === monthLabel || toEngYmDigits(u.dueDate).startsWith(currentYm))
+      );
+      if (!dupBill) {
+        const bill: UtilityService = {
+          id: `util_rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          homeId,
+          serviceType: tpl.category || 'other',
+          title: tpl.title,
+          billingId: tpl.billingId || '-',
+          paymentId: tpl.paymentId || '-',
+          provider: tpl.provider || 'الگوی ماهانه خودکار',
+          period: monthLabel,
+          billAmount: Math.max(0, Math.round(tpl.amount)),
+          dueDate: dueStr,
+          paymentStatus: 'unpaid',
+          autoPayEnabled: false,
+        };
+        nextUtilities.unshift(bill);
+        generatedBills += 1;
+      }
+      updatedTemplateIds.add(tpl.id);
+    } else {
+      const dupTx = nextTransactions.some(
+        (tx) =>
+          tx.homeId === homeId &&
+          tx.title === tpl.title &&
+          toEngYmDigits(tx.date).startsWith(currentYm)
+      );
+      if (!dupTx) {
+        const tx: FinancialTransaction = {
+          id: `trx_rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          homeId,
+          type: 'expense',
+          category: (tpl.category as FinancialTransaction['category']) || 'other',
+          title: tpl.title,
+          amount: Math.max(0, Math.round(tpl.amount)),
+          date: dueStr,
+          paymentMethod: 'auto',
+          notes: tpl.notes
+            ? `${tpl.notes} (تولید خودکار ماهانه)`
+            : 'ثبت خودکار از الگوی هزینه تکرارشونده ماهانه',
+        };
+        nextTransactions.unshift(tx);
+        generatedExpenses += 1;
+      }
+      updatedTemplateIds.add(tpl.id);
+    }
+  });
+
+  if (generatedBills > 0) {
+    setStored(STORAGE_KEYS.UTILITIES, nextUtilities);
+  }
+  if (generatedExpenses > 0) {
+    setStored(STORAGE_KEYS.TRANSACTIONS, nextTransactions);
+  }
+  if (updatedTemplateIds.size > 0) {
+    setStored(
+      STORAGE_KEYS.RECURRING_TEMPLATES,
+      allTemplates.map((t) =>
+        updatedTemplateIds.has(t.id) ? { ...t, lastGeneratedMonth: currentYm } : t
+      )
+    );
+  }
+
+  return { generatedBills, generatedExpenses };
+};
+
+/* --- AUTOMATIC VEHICLE MILEAGE & DOCUMENT EXPIRY ALERTS --- */
+export interface VehicleDocAlertItem {
+  id: string;
+  kind: 'vehicle_oil' | 'vehicle_insurance' | 'vehicle_inspection' | 'document_expiry';
+  severity: 'overdue' | 'urgent' | 'upcoming';
+  title: string;
+  subtitle: string;
+  daysRemaining?: number;
+  kmRemaining?: number;
+  targetModule: 'vehicles' | 'documents';
+  targetItemId: string;
+  dueDate?: string;
+}
+
+export const computeVehicleAndDocumentAlerts = (homeId: string): VehicleDocAlertItem[] => {
+  const alerts: VehicleDocAlertItem[] = [];
+  const vehicles = getVehiclesByHome(homeId);
+  const documents = getStored<DocumentItem[]>(STORAGE_KEYS.DOCUMENTS, INITIAL_DOCUMENTS).filter(
+    (d) => d.homeId === homeId
+  );
+  const todayStr = getTodayPersian().str;
+
+  vehicles.forEach((v) => {
+    if (
+      typeof v.nextOilChangeKm === 'number' &&
+      v.nextOilChangeKm > 0 &&
+      typeof v.currentMileageKm === 'number'
+    ) {
+      const kmRemain = v.nextOilChangeKm - v.currentMileageKm;
+      if (kmRemain <= 1000) {
+        const severity: VehicleDocAlertItem['severity'] =
+          kmRemain <= 0 ? 'overdue' : kmRemain <= 300 ? 'urgent' : 'upcoming';
+        alerts.push({
+          id: `auto_oil_${v.id}`,
+          kind: 'vehicle_oil',
+          severity,
+          title: `تعویض روغن ${v.name}`,
+          subtitle:
+            kmRemain <= 0
+              ? `سررسید کیلومتر تعویض روغن با ${Math.abs(kmRemain).toLocaleString('fa-IR')} کیلومتر تاخیر گذشته است`
+              : `تنها ${kmRemain.toLocaleString('fa-IR')} کیلومتر تا تعویض روغن بعدی باقی مانده است`,
+          kmRemaining: kmRemain,
+          targetModule: 'vehicles',
+          targetItemId: v.id,
+          dueDate: todayStr,
+        });
+      }
+    }
+
+    const expiryChecks: Array<{
+      field?: string;
+      label: string;
+      kind: VehicleDocAlertItem['kind'];
+      key: string;
+    }> = [
+      {
+        field: v.thirdPartyInsuranceExpiry,
+        label: 'بیمه شخص ثالث',
+        kind: 'vehicle_insurance',
+        key: 'ins3',
+      },
+      {
+        field: v.bodyInsuranceExpiry,
+        label: 'بیمه بدنه',
+        kind: 'vehicle_insurance',
+        key: 'insbody',
+      },
+      {
+        field: v.technicalInspectionExpiry,
+        label: 'معاینه فنی',
+        kind: 'vehicle_inspection',
+        key: 'insp',
+      },
+    ];
+
+    expiryChecks.forEach(({ field, label, kind, key }) => {
+      if (!field || !field.trim()) return;
+      const daysLeft = getDaysUntilPersianDate(field);
+      if (daysLeft <= 30) {
+        const severity: VehicleDocAlertItem['severity'] =
+          daysLeft < 0 ? 'overdue' : daysLeft <= 7 ? 'urgent' : 'upcoming';
+        alerts.push({
+          id: `auto_veh_${key}_${v.id}`,
+          kind,
+          severity,
+          title: `${label} ${v.name}`,
+          subtitle:
+            daysLeft < 0
+              ? `${Math.abs(daysLeft).toLocaleString('fa-IR')} روز از تاریخ انقضا گذشته است`
+              : daysLeft === 0
+                ? 'تاریخ انقضا امروز است'
+                : `${daysLeft.toLocaleString('fa-IR')} روز تا انقضا باقی مانده`,
+          daysRemaining: daysLeft,
+          targetModule: 'vehicles',
+          targetItemId: v.id,
+          dueDate: field,
+        });
+      }
+    });
+  });
+
+  documents.forEach((docItem) => {
+    if (!docItem.expiryDate || !docItem.expiryDate.trim()) return;
+    const daysLeft = getDaysUntilPersianDate(docItem.expiryDate);
+    if (daysLeft <= 30) {
+      const severity: VehicleDocAlertItem['severity'] =
+        daysLeft < 0 ? 'overdue' : daysLeft <= 7 ? 'urgent' : 'upcoming';
+      alerts.push({
+        id: `auto_doc_${docItem.id}`,
+        kind: 'document_expiry',
+        severity,
+        title: `انقضای مدرک: ${docItem.title}`,
+        subtitle:
+          daysLeft < 0
+            ? `${Math.abs(daysLeft).toLocaleString('fa-IR')} روز از انقضای مدرک گذشته است`
+            : daysLeft === 0
+              ? 'تاریخ اعتبار مدرک امروز به پایان می‌رسد'
+              : `${daysLeft.toLocaleString('fa-IR')} روز تا پایان اعتبار باقی مانده`,
+        daysRemaining: daysLeft,
+        targetModule: 'documents',
+        targetItemId: docItem.id,
+        dueDate: docItem.expiryDate,
+      });
+    }
+  });
+
+  const severityOrder = { overdue: 0, urgent: 1, upcoming: 2 };
+  return alerts.sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
+};
+
+export const syncVehicleAndDocumentAlerts = (homeId: string): number => {
+  const alerts = computeVehicleAndDocumentAlerts(homeId);
+  if (alerts.length === 0) return 0;
+
+  const existingReminders = getStored<ReminderItem[]>(STORAGE_KEYS.REMINDERS, INITIAL_REMINDERS);
+  const homeReminders = existingReminders.filter((r) => r.homeId === homeId);
+  const newReminders: ReminderItem[] = [];
+
+  const sentCacheKey = `homeyar_auto_alert_sent_${homeId}`;
+  const sentTodayMap: Record<string, string> = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(sentCacheKey) || '{}');
+    } catch {
+      return {};
+    }
+  })();
+  const todayKey = getTodayPersian().str;
+
+  alerts.forEach((alert, idx) => {
+    const marker = `[auto:${alert.id}]`;
+    const alreadyExists = homeReminders.some(
+      (r) => r.description?.includes(marker) || (r.title === alert.title && !r.isDismissed)
+    );
+    if (!alreadyExists) {
+      newReminders.push({
+        id: `rem_auto_${Date.now()}_${idx}`,
+        homeId,
+        type: alert.targetModule === 'vehicles' ? 'vehicle' : 'document',
+        title: alert.title,
+        description: `${alert.subtitle} ${marker}`,
+        dueDate: alert.dueDate || todayKey,
+        isDismissed: false,
+        urgency: alert.severity === 'upcoming' ? 'normal' : 'urgent',
+        targetModule: alert.targetModule,
+      });
+    }
+
+    if (
+      (alert.severity === 'overdue' || alert.severity === 'urgent') &&
+      sentTodayMap[alert.id] !== todayKey
+    ) {
+      sentTodayMap[alert.id] = todayKey;
+      addNotification({
+        homeId,
+        title: `هشدار خودکار: ${alert.title}`,
+        message: alert.subtitle,
+        targetModule: alert.targetModule,
+        targetItemId: alert.targetItemId,
+        type: 'due_alert',
+      });
+    }
+  });
+
+  if (newReminders.length > 0) {
+    setStored(STORAGE_KEYS.REMINDERS, [...newReminders, ...existingReminders]);
+  }
+  try {
+    localStorage.setItem(sentCacheKey, JSON.stringify(sentTodayMap));
+  } catch {
+    // Ignore storage quota warning
+  }
+  return alerts.length;
+};
+
 /* --- INITIAL EXTENDED CONSTANTS --- */
 export const INITIAL_BANK_CARDS: BankCard[] = [];
 
@@ -2389,10 +3003,13 @@ export const addNotification = (n: Omit<AppNotification, 'id' | 'timestamp'>) =>
       // Ignore
     }
     try {
-      if (navigator.onLine !== false) {
+      if (navigator.onLine !== false && currentUser?.token) {
         void fetch('/api/notifications/push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${currentUser.token}`,
+          },
           body: JSON.stringify(newNotification),
         }).catch(() => {});
       }
@@ -2547,6 +3164,189 @@ export const logoutAccount = () => {
   localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
   cloudActionHooks.onLogout?.();
   notifyListeners();
+};
+
+export const getCurrentUserAccountContact = (): {
+  email?: string;
+  phone?: string;
+  isLocalAccount: boolean;
+} => {
+  const session = getAuthSession();
+  if (!session) return { isLocalAccount: false };
+  const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+  const localUser = users.find(
+    (u) => u.id === session.userId || (session.username && u.username === session.username)
+  );
+  const members = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+  const matchingMember = members.find(
+    (m) =>
+      m.isCurrentUser ||
+      m.id === session.userId ||
+      m.name.trim().toLowerCase() === session.name.trim().toLowerCase()
+  );
+  const identifierEmail = isValidEmailAddress(session.identifier)
+    ? normalizeAuthIdentifier(session.identifier)
+    : undefined;
+  return {
+    email: localUser?.email || matchingMember?.email || identifierEmail,
+    phone: localUser?.phone || matchingMember?.phone,
+    isLocalAccount: Boolean(localUser),
+  };
+};
+
+export const updateCurrentAccountProfile = async (payload: {
+  name: string;
+  email?: string;
+  phone?: string;
+  avatar?: string;
+  currentPassword?: string;
+  newPassword?: string;
+}): Promise<AuthSession> => {
+  const session = getAuthSession();
+  if (!session) {
+    throw new Error('لطفاً ابتدا وارد حساب کاربری خود شوید.');
+  }
+
+  const cleanName = payload.name.trim();
+  if (!cleanName) {
+    throw new Error('نام نمایشی نمی‌تواند خالی باشد.');
+  }
+
+  const rawEmail = (payload.email || '').trim();
+  const cleanEmail = rawEmail ? normalizeAuthIdentifier(rawEmail).toLowerCase() : undefined;
+  if (cleanEmail && !isValidEmailAddress(cleanEmail)) {
+    throw new Error('فرمت آدرس ایمیل وارد شده معتبر نیست.');
+  }
+
+  const rawPhone = (payload.phone || '').trim();
+  const cleanPhone = rawPhone
+    ? normalizeAuthIdentifier(rawPhone).replace(/[\s()-]/g, '')
+    : undefined;
+  const cleanNewPass = (payload.newPassword || '').trim();
+  if (cleanNewPass && cleanNewPass.length < 4) {
+    throw new Error('رمز عبور جدید باید حداقل ۴ کاراکتر باشد.');
+  }
+
+  const previousName = session.name;
+  let updatedSession: AuthSession = {
+    ...session,
+    name: cleanName,
+  };
+  let resolvedEmail = cleanEmail;
+  let resolvedPhone = cleanPhone;
+
+  if (session.token && (typeof navigator === 'undefined' || navigator.onLine)) {
+    const res = await fetch('/api/auth/profile', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+      },
+      body: JSON.stringify({
+        name: cleanName,
+        email: cleanEmail || '',
+        phone: cleanPhone || '',
+        avatar: payload.avatar,
+        currentPassword: payload.currentPassword || undefined,
+        newPassword: cleanNewPass || undefined,
+        language: session.language,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'ذخیره اطلاعات حساب کاربری با خطا مواجه شد.');
+    }
+    if (data?.session) {
+      updatedSession = {
+        ...session,
+        ...data.session,
+        name: data.session.name || cleanName,
+      };
+    }
+    if (data?.userContact) {
+      resolvedEmail = data.userContact.email ?? resolvedEmail;
+      resolvedPhone = data.userContact.phone ?? resolvedPhone;
+    }
+  } else {
+    const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+    const localIdx = users.findIndex(
+      (u) => u.id === session.userId || (session.username && u.username === session.username)
+    );
+    if (localIdx >= 0) {
+      const targetUser = users[localIdx];
+      let nextPasswordHash = targetUser.passwordHash;
+      if (cleanNewPass) {
+        const currentHash = hashPasswordClient((payload.currentPassword || '').trim());
+        if (!payload.currentPassword || currentHash !== targetUser.passwordHash) {
+          throw new Error('رمز عبور فعلی نادرست است.');
+        }
+        nextPasswordHash = hashPasswordClient(cleanNewPass);
+      }
+      users[localIdx] = {
+        ...targetUser,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        passwordHash: nextPasswordHash,
+      };
+      setStored(STORAGE_KEYS.USERS, users);
+    }
+  }
+
+  // Persist updated session locally without triggering unwanted full reloads
+  localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, JSON.stringify(updatedSession));
+
+  // Sync matching FamilyMember rows across homes
+  const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, INITIAL_FAMILY_MEMBERS);
+  let membersChanged = false;
+  const updatedMembers = allMembers.map((m) => {
+    const matchesByCurrent = Boolean(m.isCurrentUser);
+    const matchesById = m.id === session.userId;
+    const matchesByName =
+      m.name.trim().toLowerCase() === previousName.trim().toLowerCase();
+    const matchesByEmail =
+      Boolean(resolvedEmail) &&
+      Boolean(m.email) &&
+      m.email!.trim().toLowerCase() === resolvedEmail;
+    if (matchesByCurrent || matchesById || matchesByName || matchesByEmail) {
+      membersChanged = true;
+      return {
+        ...m,
+        name: cleanName,
+        email: resolvedEmail !== undefined ? resolvedEmail : m.email,
+        phone: resolvedPhone !== undefined ? resolvedPhone : m.phone,
+        avatar: payload.avatar !== undefined ? payload.avatar : m.avatar,
+      };
+    }
+    return m;
+  });
+  if (membersChanged) {
+    setStored(STORAGE_KEYS.MEMBERS, updatedMembers);
+  }
+
+  // Sync ownerName in owned homes
+  const allHomes = getHomes();
+  let homesChanged = false;
+  const nextHomes = allHomes.map((h) => {
+    if (h.ownerId === session.userId && h.ownerName !== cleanName) {
+      homesChanged = true;
+      return { ...h, ownerName: cleanName };
+    }
+    return h;
+  });
+  if (homesChanged) {
+    setStored(STORAGE_KEYS.HOMES, nextHomes);
+  }
+
+  await cloudActionHooks.onUpdateUserProfile?.({
+    name: cleanName,
+    email: resolvedEmail,
+    avatar: payload.avatar,
+  });
+
+  notifyListeners();
+  return updatedSession;
 };
 
 export const normalizeEnglishUsername = (raw: string): string => raw.trim().toLowerCase();
@@ -2712,6 +3512,7 @@ export const registerAccount = async (payload: {
 
   setStored(STORAGE_KEYS.AUTH_SESSION, session);
   setStored(STORAGE_KEYS.LANGUAGE, resolvedLang);
+  void pushServerSyncBundle(session.token);
 
   return { session, redeemedInvite };
 };
@@ -2765,6 +3566,9 @@ export const loginAccount = async (payload: {
         }
         setStored(STORAGE_KEYS.AUTH_SESSION, session);
         setStored(STORAGE_KEYS.LANGUAGE, session.language || 'fa');
+        if (session.token && !cloudAuthActiveFlag) {
+          await pullServerSyncBundle(session.token);
+        }
         return session;
       }
     } else if (res.status === 400 || res.status === 401) {
@@ -2857,6 +3661,14 @@ export const registerMemberAccountByAdmin = async (payload: {
     throw new Error('نام کاربری عضو باید فقط با حروف و اعداد انگلیسی (حداقل ۳ کاراکتر، مثل sara_mohammadi) وارد شود.');
   }
 
+  const isAdminRole = payload.role === 'admin' || payload.role === 'owner';
+  if (isAdminRole && (!cleanEmail || !isValidEmailAddress(cleanEmail))) {
+    throw new Error('برای ثبت کاربر با دسترسی «مدیر خانواده» یا «مالک»، وارد کردن یک آدرس ایمیل معتبر الزامی است.');
+  }
+  if (cleanEmail && !isValidEmailAddress(cleanEmail)) {
+    throw new Error('فرمت آدرس ایمیل وارد شده معتبر نیست.');
+  }
+
   const users = getRegisteredUsers();
   const existingIdx = users.findIndex(
     (u) =>
@@ -2901,6 +3713,7 @@ export const registerMemberAccountByAdmin = async (payload: {
         phone: cleanPhone || undefined,
         password: cleanPassword,
         language: resolvedLang,
+        role: payload.role,
       }),
     });
     if (!res.ok) {
@@ -2997,6 +3810,133 @@ export const requestPasswordReset = async (
     maskedDestination: String(data?.maskedDestination || '***'),
     expiresInMinutes: Number(data?.expiresInMinutes || 10),
   };
+};
+
+export const resolveAdminEmailForWipe = (
+  members: FamilyMember[],
+  activeMember?: FamilyMember
+): string => {
+  const session = getAuthSession();
+  if (session?.identifier && isValidEmailAddress(session.identifier)) {
+    return normalizeAuthIdentifier(session.identifier);
+  }
+
+  const users = getRegisteredUsers();
+  if (session) {
+    const matchedUser = users.find(
+      (u) =>
+        u.id === session.userId ||
+        (session.username &&
+          normalizeEnglishUsername(u.username || u.identifier) ===
+            normalizeEnglishUsername(session.username))
+    );
+    if (matchedUser?.email && isValidEmailAddress(matchedUser.email)) {
+      return normalizeAuthIdentifier(matchedUser.email);
+    }
+  }
+
+  if (activeMember?.email && isValidEmailAddress(activeMember.email)) {
+    return normalizeAuthIdentifier(activeMember.email);
+  }
+
+  const adminWithEmail = members.find(
+    (m) => (m.role === 'owner' || m.role === 'admin') && m.email && isValidEmailAddress(m.email)
+  );
+  if (adminWithEmail?.email) {
+    return normalizeAuthIdentifier(adminWithEmail.email);
+  }
+
+  return '';
+};
+
+export const requestDataWipeVerificationCode = async (payload: {
+  email: string;
+  userName?: string;
+  language?: AppLanguage;
+}): Promise<{ success: boolean; maskedDestination: string; expiresInMinutes: number }> => {
+  const session = getAuthSession();
+  const cleanEmail = normalizeAuthIdentifier(payload.email);
+  if (!cleanEmail || !isValidEmailAddress(cleanEmail)) {
+    throw new Error(
+      'برای حساب مدیر هیچ آدرس ایمیل معتبری ثبت نشده است. لطفاً ابتدا در بخش «اعضای خانواده» یک ایمیل معتبر برای مدیر ثبت کنید.'
+    );
+  }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.token) {
+    headers.Authorization = `Bearer ${session.token}`;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/request-wipe-code', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        identifier: session?.username || session?.identifier || cleanEmail,
+        email: cleanEmail,
+        userName: payload.userName || session?.name || 'مدیر خانه',
+        language: payload.language || getAppLanguage(),
+      }),
+    });
+  } catch {
+    throw new Error(
+      'ارتباط با سرور برای ارسال کد تایید ایمیل برقرار نشد. لطفاً اتصال اینترنت را بررسی کنید.'
+    );
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      data?.error || 'امکان ارسال کد تایید پاک‌سازی به ایمیل در حال حاضر وجود ندارد.'
+    );
+  }
+
+  return {
+    success: true,
+    maskedDestination: String(data?.maskedDestination || cleanEmail),
+    expiresInMinutes: Number(data?.expiresInMinutes || 10),
+  };
+};
+
+export const verifyDataWipeCode = async (payload: {
+  email: string;
+  code: string;
+}): Promise<boolean> => {
+  const session = getAuthSession();
+  const cleanEmail = normalizeAuthIdentifier(payload.email);
+  const cleanCode = normalizeAuthIdentifier(payload.code);
+
+  if (!/^\d{6}$/.test(cleanCode)) {
+    throw new Error('لطفاً کد تایید ۶ رقمی ارسال‌شده به ایمیل را به‌طور کامل وارد کنید.');
+  }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.token) {
+    headers.Authorization = `Bearer ${session.token}`;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/verify-wipe-code', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        identifier: session?.username || session?.identifier || cleanEmail,
+        email: cleanEmail,
+        code: cleanCode,
+      }),
+    });
+  } catch {
+    throw new Error('ارتباط با سرور برای بررسی کد تایید برقرار نشد. لطفاً اتصال اینترنت را بررسی کنید.');
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.verified) {
+    throw new Error(data?.error || 'کد تایید وارد شده نادرست یا منقضی شده است.');
+  }
+
+  return true;
 };
 
 export const resetPasswordSelfService = async (payload: {
@@ -3202,9 +4142,14 @@ export const createHomeInvite = async (payload: {
   }
 
   try {
+    const session = getAuthSession();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (session?.token) {
+      headers.Authorization = `Bearer ${session.token}`;
+    }
     await fetch('/api/invites/create', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(invite),
     });
   } catch {
@@ -3341,9 +4286,14 @@ export const redeemInviteCode = async (
     // Fallback below
   }
   try {
+    const session = getAuthSession();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (session?.token) {
+      headers.Authorization = `Bearer ${session.token}`;
+    }
     const res = await fetch('/api/invites/redeem', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ code }),
     });
     if (res.ok) {
@@ -3356,6 +4306,11 @@ export const redeemInviteCode = async (
 
   if (!invite) {
     throw new Error('کد دعوت وارد شده معتبر نیست یا یافت نشد.');
+  }
+
+  // Pull server-synced home bundle if joining via non-Google session
+  if (!cloudAuthActiveFlag) {
+    await pullServerSyncBundle();
   }
 
   // Ensure invited home exists locally (if redeemed from another browser/device session)
@@ -3427,4 +4382,421 @@ export const redeemInviteCode = async (
 
   return invite;
 };
+
+/* --- FULL JSON BACKUP & RESTORE --- */
+
+export interface HomeYarBackupData {
+  homes: Home[];
+  members: FamilyMember[];
+  assets: Asset[];
+  maintenance: MaintenanceIssue[];
+  schedules: PeriodicMaintenanceSchedule[];
+  transactions: FinancialTransaction[];
+  budgets: MonthlyBudget[];
+  documents: DocumentItem[];
+  shopping: ShoppingItem[];
+  warehouses: Warehouse[];
+  inventory: InventoryItem[];
+  utilities: UtilityService[];
+  recurringTemplates?: RecurringTemplate[];
+  serviceTypes: CustomServiceType[];
+  tasks: TaskItem[];
+  reminders: ReminderItem[];
+  calendarNotes: CalendarNote[];
+  installments: InstallmentPlan[];
+  vehicles: Vehicle[];
+  vehicleLogs: VehicleServiceLog[];
+  bankCards: BankCard[];
+  notifications: AppNotification[];
+  invites: InviteToken[];
+  settings: {
+    language: AppLanguage;
+    theme: PanelTheme;
+    themeMode: ThemeMode;
+    customTheme: CustomThemeOverrides;
+    notificationSettings: NotificationSettings;
+    categoryColors: CategoryColorMap;
+    bankNames: string[];
+    taskCategories: string[];
+    rooms: string[];
+  };
+  assistantChats?: Record<string, any[]>;
+}
+
+export interface HomeYarBackupPayload {
+  app: 'HomeYar';
+  schemaVersion: 2;
+  exportedAt: string;
+  exportedBy?: string;
+  activeHomeId: string;
+  homesCount: number;
+  recordsCount: number;
+  data: HomeYarBackupData;
+}
+
+export interface BackupPreviewSummary {
+  valid: boolean;
+  error?: string;
+  payload?: HomeYarBackupPayload;
+  exportedAt?: string;
+  exportedBy?: string;
+  homesCount: number;
+  recordsCount: number;
+  homeNames: string[];
+}
+
+const countBackupRecords = (d: HomeYarBackupData): number =>
+  (d.members?.length || 0) +
+  (d.assets?.length || 0) +
+  (d.maintenance?.length || 0) +
+  (d.schedules?.length || 0) +
+  (d.transactions?.length || 0) +
+  (d.budgets?.length || 0) +
+  (d.documents?.length || 0) +
+  (d.shopping?.length || 0) +
+  (d.warehouses?.length || 0) +
+  (d.inventory?.length || 0) +
+  (d.utilities?.length || 0) +
+  (d.recurringTemplates?.length || 0) +
+  (d.tasks?.length || 0) +
+  (d.reminders?.length || 0) +
+  (d.calendarNotes?.length || 0) +
+  (d.installments?.length || 0) +
+  (d.vehicles?.length || 0) +
+  (d.vehicleLogs?.length || 0) +
+  (d.bankCards?.length || 0);
+
+export const exportFullBackupPayload = (): HomeYarBackupPayload => {
+  const session = getAuthSession();
+  const visibleHomes = session ? getHomesForSession(session) : getHomes();
+  const allowedHomeIds = new Set(visibleHomes.map((h) => h.id));
+  const filterByHomes = <T extends { homeId?: string }>(items: T[]): T[] =>
+    allowedHomeIds.size > 0
+      ? items.filter((item) => item?.homeId && allowedHomeIds.has(item.homeId))
+      : items;
+
+  const allCategoryColors = getStored<CategoryColorMap>(STORAGE_KEYS.CATEGORY_COLORS, {});
+  const scopedCategoryColors: CategoryColorMap = {};
+  Object.keys(allCategoryColors).forEach((hId) => {
+    if (allowedHomeIds.size === 0 || allowedHomeIds.has(hId)) {
+      scopedCategoryColors[hId] = allCategoryColors[hId];
+    }
+  });
+
+  const assistantChats: Record<string, any[]> = {};
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('homeyar_assistant_chat_')) {
+        const homeId = key.replace('homeyar_assistant_chat_', '');
+        if (allowedHomeIds.size === 0 || allowedHomeIds.has(homeId)) {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              assistantChats[homeId] = parsed.slice(-30);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore optional chat export error
+  }
+
+  const data: HomeYarBackupData = {
+    homes: visibleHomes,
+    members: filterByHomes(getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, [])),
+    assets: filterByHomes(getStored<Asset[]>(STORAGE_KEYS.ASSETS, [])),
+    maintenance: filterByHomes(getStored<MaintenanceIssue[]>(STORAGE_KEYS.MAINTENANCE, [])),
+    schedules: filterByHomes(getStored<PeriodicMaintenanceSchedule[]>(STORAGE_KEYS.SCHEDULES, [])),
+    transactions: filterByHomes(getStored<FinancialTransaction[]>(STORAGE_KEYS.TRANSACTIONS, [])),
+    budgets: filterByHomes(getStored<MonthlyBudget[]>(STORAGE_KEYS.BUDGETS, [])),
+    documents: filterByHomes(getStored<DocumentItem[]>(STORAGE_KEYS.DOCUMENTS, [])),
+    shopping: filterByHomes(getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, [])),
+    warehouses: filterByHomes(getStored<Warehouse[]>(STORAGE_KEYS.WAREHOUSES, [])),
+    inventory: filterByHomes(getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, [])),
+    utilities: filterByHomes(getStored<UtilityService[]>(STORAGE_KEYS.UTILITIES, [])),
+    recurringTemplates: filterByHomes(getStored<RecurringTemplate[]>(STORAGE_KEYS.RECURRING_TEMPLATES, [])),
+    serviceTypes: getStored<CustomServiceType[]>(STORAGE_KEYS.SERVICE_TYPES, DEFAULT_SERVICE_TYPES).filter(
+      (s) => s.homeId === 'all' || allowedHomeIds.size === 0 || allowedHomeIds.has(s.homeId)
+    ),
+    tasks: filterByHomes(getStored<TaskItem[]>(STORAGE_KEYS.TASKS, [])),
+    reminders: filterByHomes(getStored<ReminderItem[]>(STORAGE_KEYS.REMINDERS, [])),
+    calendarNotes: filterByHomes(getStored<CalendarNote[]>(STORAGE_KEYS.CALENDAR_NOTES, [])),
+    installments: filterByHomes(getStored<InstallmentPlan[]>(STORAGE_KEYS.INSTALLMENTS, [])),
+    vehicles: filterByHomes(getStored<Vehicle[]>(STORAGE_KEYS.VEHICLES, [])),
+    vehicleLogs: filterByHomes(getStored<VehicleServiceLog[]>(STORAGE_KEYS.VEHICLE_LOGS, [])),
+    bankCards: filterByHomes(getStored<BankCard[]>(STORAGE_KEYS.BANK_CARDS, [])),
+    notifications: filterByHomes(getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, [])),
+    invites: filterByHomes(getStored<InviteToken[]>(STORAGE_KEYS.INVITES, [])),
+    settings: {
+      language: getAppLanguage(),
+      theme: getAppTheme(),
+      themeMode: getAppThemeMode(),
+      customTheme: getCustomThemeOverrides(),
+      notificationSettings: getNotificationSettings(),
+      categoryColors: scopedCategoryColors,
+      bankNames: getStored<string[]>(STORAGE_KEYS.BANK_NAMES, DEFAULT_BANK_NAMES),
+      taskCategories: getStored<string[]>(STORAGE_KEYS.TASK_CATEGORIES, DEFAULT_TASK_CATEGORIES),
+      rooms: getStored<string[]>(STORAGE_KEYS.ROOMS, DEFAULT_ROOMS),
+    },
+    assistantChats,
+  };
+
+  return {
+    app: 'HomeYar',
+    schemaVersion: 2,
+    exportedAt: new Date().toISOString(),
+    exportedBy: session?.name || session?.identifier || undefined,
+    activeHomeId: getActiveHomeId() || visibleHomes[0]?.id || '',
+    homesCount: visibleHomes.length,
+    recordsCount: countBackupRecords(data),
+    data,
+  };
+};
+
+export const downloadHomeYarBackupFile = (): {
+  homesCount: number;
+  recordsCount: number;
+  fileName: string;
+} => {
+  const payload = exportFullBackupPayload();
+  const datePart = new Date().toISOString().slice(0, 10);
+  const fileName = `HomeYar-Backup-${datePart}.json`;
+  const jsonText = JSON.stringify(payload, null, 2);
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return {
+    homesCount: payload.homesCount,
+    recordsCount: payload.recordsCount,
+    fileName,
+  };
+};
+
+export const parseAndValidateBackup = (rawJson: string): BackupPreviewSummary => {
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        valid: false,
+        error: 'ساختار فایل JSON معتبر نیست.',
+        homesCount: 0,
+        recordsCount: 0,
+        homeNames: [],
+      };
+    }
+    if (parsed.app !== 'HomeYar' || !parsed.data || typeof parsed.data !== 'object') {
+      return {
+        valid: false,
+        error: 'این فایل متعلق به پشتیبان خانه‌یار (HomeYar) نیست.',
+        homesCount: 0,
+        recordsCount: 0,
+        homeNames: [],
+      };
+    }
+    const homes = Array.isArray(parsed.data.homes) ? parsed.data.homes : null;
+    if (!homes || homes.length === 0) {
+      return {
+        valid: false,
+        error: 'در فایل پشتیبان هیچ خانه یا اقامتگاهی ثبت نشده است.',
+        homesCount: 0,
+        recordsCount: 0,
+        homeNames: [],
+      };
+    }
+
+    const dataObj = parsed.data as HomeYarBackupData;
+    const recordsCount = countBackupRecords(dataObj);
+    const homeNames = homes
+      .map((h: any) => String(h?.name || '').trim())
+      .filter(Boolean)
+      .slice(0, 4);
+
+    return {
+      valid: true,
+      payload: parsed as HomeYarBackupPayload,
+      exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : undefined,
+      exportedBy: typeof parsed.exportedBy === 'string' ? parsed.exportedBy : undefined,
+      homesCount: homes.length,
+      recordsCount,
+      homeNames,
+    };
+  } catch {
+    return {
+      valid: false,
+      error: 'خواندن فایل با خطا مواجه شد؛ لطفاً یک فایل پشتیبان JSON معتبر انتخاب کنید.',
+      homesCount: 0,
+      recordsCount: 0,
+      homeNames: [],
+    };
+  }
+};
+
+export const restoreFullBackup = (
+  payload: HomeYarBackupPayload
+): { homesCount: number; recordsCount: number } => {
+  const data = payload.data;
+  const session = getAuthSession();
+  const safeArr = <T>(val: unknown): T[] => (Array.isArray(val) ? (val as T[]) : []);
+
+  let restoredHomes = safeArr<Home>(data.homes);
+  let restoredMembers = safeArr<FamilyMember>(data.members);
+
+  // Remap restored owner homes to active session if none currently match active userId
+  if (session) {
+    const alreadyMatchesUser = restoredHomes.some((h) => {
+      if (h.ownerId === session.userId) return true;
+      const cloudUids = (h as Home & { memberUids?: string[] }).memberUids;
+      return Array.isArray(cloudUids) && cloudUids.includes(session.userId);
+    });
+
+    if (!alreadyMatchesUser) {
+      restoredHomes = restoredHomes.map((h) => {
+        const existingUids = (h as Home & { memberUids?: string[] }).memberUids;
+        const nextUids = Array.isArray(existingUids)
+          ? Array.from(new Set([...existingUids, session.userId]))
+          : [session.userId];
+        return {
+          ...h,
+          ownerId: h.userRole === 'owner' || !h.ownerId ? session.userId : h.ownerId,
+          memberUids: nextUids,
+        } as Home;
+      });
+
+      const sessionIdentifier = (session.identifier || '').trim();
+      restoredHomes.forEach((h) => {
+        const hasMember = restoredMembers.some(
+          (m) =>
+            m.homeId === h.id &&
+            ((m as FamilyMember & { userId?: string }).userId === session.userId ||
+              m.isCurrentUser ||
+              (sessionIdentifier &&
+                (m.email?.toLowerCase() === sessionIdentifier.toLowerCase() ||
+                  m.phone === sessionIdentifier)))
+        );
+        if (hasMember) {
+          restoredMembers = restoredMembers.map((m) =>
+            m.homeId === h.id && m.isCurrentUser
+              ? ({ ...m, userId: session.userId, uid: session.userId } as FamilyMember)
+              : m
+          );
+        } else {
+          restoredMembers.unshift({
+            id: `member_restored_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            homeId: h.id,
+            name: session.name,
+            relation: session.language === 'en' ? 'Home Owner' : 'مالک و مدیر خانه',
+            role: h.userRole || 'owner',
+            email: sessionIdentifier.includes('@') ? sessionIdentifier : '',
+            phone: !sessionIdentifier.includes('@') ? sessionIdentifier : '',
+            avatar: '👩‍💼',
+            joinedDate: getTodayPersian().str,
+            isCurrentUser: true,
+          });
+        }
+      });
+    }
+  }
+
+  const nextActiveHomeId =
+    restoredHomes.find((h) => h.id === payload.activeHomeId)?.id || restoredHomes[0]?.id || '';
+
+  isSeedingStorage = true;
+  try {
+    localStorage.setItem(STORAGE_KEYS.WIPED_FLAG, 'true');
+    localStorage.setItem('homeyar_purged_demo_v2', 'true');
+
+    setStored(STORAGE_KEYS.HOMES, restoredHomes);
+    setStored(STORAGE_KEYS.ACTIVE_HOME_ID, nextActiveHomeId);
+    setStored(STORAGE_KEYS.MEMBERS, restoredMembers);
+    setStored(STORAGE_KEYS.ASSETS, safeArr<Asset>(data.assets));
+    setStored(STORAGE_KEYS.MAINTENANCE, safeArr<MaintenanceIssue>(data.maintenance));
+    setStored(STORAGE_KEYS.SCHEDULES, safeArr<PeriodicMaintenanceSchedule>(data.schedules));
+    setStored(STORAGE_KEYS.TRANSACTIONS, safeArr<FinancialTransaction>(data.transactions));
+    setStored(STORAGE_KEYS.BUDGETS, safeArr<MonthlyBudget>(data.budgets));
+    setStored(STORAGE_KEYS.DOCUMENTS, safeArr<DocumentItem>(data.documents));
+    setStored(STORAGE_KEYS.SHOPPING, safeArr<ShoppingItem>(data.shopping));
+    setStored(STORAGE_KEYS.WAREHOUSES, safeArr<Warehouse>(data.warehouses));
+    setStored(STORAGE_KEYS.INVENTORY, safeArr<InventoryItem>(data.inventory));
+    setStored(STORAGE_KEYS.UTILITIES, safeArr<UtilityService>(data.utilities));
+    setStored(STORAGE_KEYS.RECURRING_TEMPLATES, safeArr<RecurringTemplate>(data.recurringTemplates));
+    setStored(
+      STORAGE_KEYS.SERVICE_TYPES,
+      Array.isArray(data.serviceTypes) && data.serviceTypes.length > 0
+        ? data.serviceTypes
+        : DEFAULT_SERVICE_TYPES
+    );
+    setStored(STORAGE_KEYS.TASKS, safeArr<TaskItem>(data.tasks));
+    setStored(STORAGE_KEYS.REMINDERS, safeArr<ReminderItem>(data.reminders));
+    setStored(STORAGE_KEYS.CALENDAR_NOTES, safeArr<CalendarNote>(data.calendarNotes));
+    setStored(STORAGE_KEYS.INSTALLMENTS, safeArr<InstallmentPlan>(data.installments));
+    setStored(STORAGE_KEYS.VEHICLES, safeArr<Vehicle>(data.vehicles));
+    setStored(STORAGE_KEYS.VEHICLE_LOGS, safeArr<VehicleServiceLog>(data.vehicleLogs));
+    setStored(STORAGE_KEYS.BANK_CARDS, safeArr<BankCard>(data.bankCards));
+    setStored(STORAGE_KEYS.NOTIFICATIONS, safeArr<AppNotification>(data.notifications));
+    setStored(STORAGE_KEYS.INVITES, safeArr<InviteToken>(data.invites));
+
+    if (data.settings) {
+      if (data.settings.language === 'fa' || data.settings.language === 'en') {
+        setStored(STORAGE_KEYS.LANGUAGE, data.settings.language);
+      }
+      if (data.settings.theme) {
+        setStored(STORAGE_KEYS.THEME, normalizePanelTheme(data.settings.theme));
+      }
+      if (data.settings.themeMode) {
+        setStored(STORAGE_KEYS.THEME_MODE, normalizeThemeMode(data.settings.themeMode));
+      }
+      if (data.settings.customTheme && typeof data.settings.customTheme === 'object') {
+        setStored(STORAGE_KEYS.CUSTOM_THEME, data.settings.customTheme);
+      }
+      if (data.settings.notificationSettings) {
+        setStored(STORAGE_KEYS.NOTIFICATION_SETTINGS, data.settings.notificationSettings);
+      }
+      if (data.settings.categoryColors && typeof data.settings.categoryColors === 'object') {
+        setStored(STORAGE_KEYS.CATEGORY_COLORS, data.settings.categoryColors);
+      }
+      if (Array.isArray(data.settings.bankNames) && data.settings.bankNames.length > 0) {
+        setStored(STORAGE_KEYS.BANK_NAMES, data.settings.bankNames);
+      }
+      if (Array.isArray(data.settings.taskCategories) && data.settings.taskCategories.length > 0) {
+        setStored(STORAGE_KEYS.TASK_CATEGORIES, data.settings.taskCategories);
+      }
+      if (Array.isArray(data.settings.rooms) && data.settings.rooms.length > 0) {
+        setStored(STORAGE_KEYS.ROOMS, data.settings.rooms);
+      }
+    }
+
+    if (data.assistantChats && typeof data.assistantChats === 'object') {
+      Object.entries(data.assistantChats).forEach(([homeId, chatList]) => {
+        if (homeId && Array.isArray(chatList)) {
+          try {
+            localStorage.setItem(`homeyar_assistant_chat_${homeId}`, JSON.stringify(chatList));
+          } catch {
+            // Ignore optional chat restore quota errors
+          }
+        }
+      });
+    }
+  } finally {
+    isSeedingStorage = false;
+    mirrorSnapshotToServiceWorker();
+    notifyListeners();
+  }
+
+  void cloudActionHooks.onRestoreCloudBackup?.();
+
+  return {
+    homesCount: restoredHomes.length,
+    recordsCount: countBackupRecords(data),
+  };
+};
+
 
