@@ -1,0 +1,6 @@
+{
+  "name": "HomeYar (خانه‌یار)",
+  "description": "پلتفرم جامع و هوشمند مدیریت خانه و خانواده: مدیریت دارایی‌ها، تعمیرات، مالی، اسناد، قبوض، وظایف و دستیار هوشمند",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

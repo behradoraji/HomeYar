@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">خانه‌یار (HomeYar)</string>
+    <string name="title_activity_main">خانه‌یار (HomeYar)</string>
+    <string name="package_name">ir.homeyar.app</string>
+    <string name="custom_url_scheme">ir.homeyar.app</string>
+</resources>

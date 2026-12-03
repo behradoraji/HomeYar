@@ -1,0 +1,3430 @@
+import {
+  Home,
+  FamilyMember,
+  Asset,
+  MaintenanceIssue,
+  PeriodicMaintenanceSchedule,
+  FinancialTransaction,
+  MonthlyBudget,
+  DocumentItem,
+  ShoppingItem,
+  InventoryItem,
+  UtilityService,
+  TaskItem,
+  ReminderItem,
+  CalendarNote,
+  BankCard,
+  CustomServiceType,
+  AppNotification,
+  AppLanguage,
+  UserAccount,
+  AuthSession,
+  InviteToken,
+  UserRole,
+  Warehouse,
+  PanelTheme,
+  ThemeMode,
+  CustomThemeOverrides,
+  NotificationSettings,
+  CategoryColorScope,
+  InstallmentPlan,
+  Vehicle,
+  VehicleServiceLog,
+  NavigationModule,
+} from '../types';
+import {
+  normalizePanelTheme,
+  normalizeThemeMode,
+} from '../utils/theme';
+import {
+  INITIAL_HOMES,
+  INITIAL_FAMILY_MEMBERS,
+  INITIAL_ASSETS,
+  INITIAL_MAINTENANCE_ISSUES,
+  INITIAL_MAINTENANCE_SCHEDULES,
+  INITIAL_FINANCIAL_TRANSACTIONS,
+  INITIAL_MONTHLY_BUDGETS,
+  INITIAL_DOCUMENTS,
+  INITIAL_SHOPPING_ITEMS,
+  INITIAL_INVENTORY_ITEMS,
+  INITIAL_UTILITY_SERVICES,
+  INITIAL_TASKS,
+  INITIAL_REMINDERS,
+  INITIAL_INSTALLMENTS,
+  INITIAL_VEHICLES,
+  INITIAL_VEHICLE_LOGS,
+} from './initialData';
+
+import { addPersianMonths, getTodayPersian } from '../utils/persianDate';
+import {
+  enqueueStorageChange,
+  mirrorSnapshotToServiceWorker,
+} from './offlineSyncService';
+
+const STORAGE_KEYS = {
+  ACTIVE_HOME_ID: 'homeyar_active_home_id',
+  HOMES: 'homeyar_homes',
+  MEMBERS: 'homeyar_members',
+  ASSETS: 'homeyar_assets',
+  MAINTENANCE: 'homeyar_maintenance',
+  SCHEDULES: 'homeyar_schedules',
+  TRANSACTIONS: 'homeyar_transactions',
+  BUDGETS: 'homeyar_budgets',
+  DOCUMENTS: 'homeyar_documents',
+  SHOPPING: 'homeyar_shopping',
+  INVENTORY: 'homeyar_inventory',
+  UTILITIES: 'homeyar_utilities',
+  TASKS: 'homeyar_tasks',
+  REMINDERS: 'homeyar_reminders',
+  CALENDAR_NOTES: 'homeyar_calendar_notes',
+  INSTALLMENTS: 'homeyar_installments',
+  VEHICLES: 'homeyar_vehicles',
+  VEHICLE_LOGS: 'homeyar_vehicle_logs',
+  BANK_CARDS: 'homeyar_bank_cards',
+  BANK_NAMES: 'homeyar_bank_names',
+  TASK_CATEGORIES: 'homeyar_task_categories',
+  ROOMS: 'homeyar_rooms',
+  SERVICE_TYPES: 'homeyar_service_types',
+  NOTIFICATIONS: 'homeyar_notifications',
+  USERS: 'homeyar_users',
+  AUTH_SESSION: 'homeyar_auth_session',
+  LANGUAGE: 'homeyar_language',
+  INVITES: 'homeyar_invites',
+  WAREHOUSES: 'homeyar_warehouses',
+  THEME: 'homeyar_panel_theme',
+  THEME_MODE: 'homeyar_panel_theme_mode',
+  CUSTOM_THEME: 'homeyar_custom_theme_overrides',
+  NOTIFICATION_SETTINGS: 'homeyar_notification_settings',
+  CATEGORY_COLORS: 'homeyar_category_colors',
+  WIPED_FLAG: 'homeyar_wiped_clean',
+  ONBOARDING_DISMISSED: 'homeyar_onboarding_dismissed',
+};
+
+// Event-driven reactive updates
+type StorageListener = () => void;
+const listeners: Set<StorageListener> = new Set();
+
+export const subscribeToStorage = (listener: StorageListener) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+const notifyListeners = () => {
+  listeners.forEach((fn) => {
+    try {
+      fn();
+    } catch (e) {
+      console.error('Storage listener error:', e);
+    }
+  });
+};
+
+export { STORAGE_KEYS };
+
+type CloudWriteHook = (key: string, value: unknown) => void;
+let cloudWriteHook: CloudWriteHook | null = null;
+
+export const registerCloudWriteHook = (hook: CloudWriteHook | null) => {
+  cloudWriteHook = hook;
+};
+
+interface CloudActionHooks {
+  onLogout?: () => void;
+  onCreateInvite?: (invite: InviteToken) => Promise<void>;
+  onUpdateInvite?: (invite: InviteToken) => Promise<void>;
+  onDeleteInvite?: (code: string) => Promise<void>;
+  onLookupInvite?: (code: string) => Promise<InviteToken | null>;
+  onRedeemInvite?: (code: string) => Promise<boolean>;
+  onResetCloudData?: (cleanHome: Home, ownerMember: FamilyMember | null) => Promise<void>;
+}
+let cloudActionHooks: CloudActionHooks = {};
+
+export const registerCloudActionHooks = (hooks: CloudActionHooks) => {
+  cloudActionHooks = hooks;
+};
+
+let isMirroringFromCloud = false;
+
+export function mirrorStorageKeyFromCloud<T>(key: string, value: T): void {
+  isMirroringFromCloud = true;
+  try {
+    const serialized = JSON.stringify(value);
+    const existing = localStorage.getItem(key);
+    if (existing !== serialized) {
+      localStorage.setItem(key, serialized);
+      notifyListeners();
+    }
+  } catch (err) {
+    console.warn(`Failed mirroring cloud storage key "${key}":`, err);
+  } finally {
+    isMirroringFromCloud = false;
+  }
+}
+
+export function readStoredRaw<T>(key: string, defaultValue: T): T {
+  return getStored<T>(key, defaultValue);
+}
+
+function getStored<T>(key: string, defaultValue: T): T {
+  try {
+    const item = localStorage.getItem(key);
+    return item ? JSON.parse(item) : defaultValue;
+  } catch (err) {
+    console.warn(`Failed reading storage key "${key}":`, err);
+    return defaultValue;
+  }
+}
+
+let isSeedingStorage = false;
+
+function setStored<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    notifyListeners();
+    if (!isSeedingStorage && !isMirroringFromCloud) {
+      if (key !== STORAGE_KEYS.ACTIVE_HOME_ID && key !== STORAGE_KEYS.NOTIFICATIONS) {
+        enqueueStorageChange(key, 'update');
+      }
+      if (cloudWriteHook) {
+        try {
+          cloudWriteHook(key, value);
+        } catch (err) {
+          console.warn('Cloud write hook error:', err);
+        }
+      }
+    }
+  } catch (err) {
+    console.error(`Failed setting storage key "${key}":`, err);
+  }
+}
+
+const LEGACY_DEMO_HOME_IDS = new Set(['home_1', 'home_2']);
+const LEGACY_DEMO_ITEM_IDS = new Set([
+  'user_1', 'user_2', 'user_3', 'user_4', 'user_1_kordan', 'user_5_kordan',
+  'asset_1', 'asset_2', 'asset_3', 'asset_4', 'asset_5', 'asset_6', 'asset_7',
+  'maint_1', 'maint_2', 'maint_3', 'maint_4',
+  'sched_1', 'sched_2',
+  'trx_1', 'trx_2', 'trx_3', 'trx_4', 'trx_5', 'trx_6', 'trx_7',
+  'trx_hist_1', 'trx_hist_2', 'trx_hist_3', 'trx_hist_4', 'trx_hist_5', 'trx_hist_6',
+  'bgt_1', 'bgt_2',
+  'doc_1', 'doc_2', 'doc_3', 'doc_4', 'doc_5', 'doc_6',
+  'shop_1', 'shop_2', 'shop_3', 'shop_4', 'shop_5',
+  'inv_1', 'inv_2', 'inv_3', 'inv_4',
+  'util_1', 'util_2', 'util_3', 'util_4', 'util_5', 'util_6',
+  'task_1', 'task_2', 'task_3', 'task_4',
+  'rem_1', 'rem_2', 'rem_3', 'rem_4',
+  'card_1', 'card_2', 'card_3',
+]);
+
+const isLegacyDemoHomeRecord = (h: any): boolean => {
+  if (!h || typeof h !== 'object') return false;
+  if (LEGACY_DEMO_HOME_IDS.has(h.id)) return true;
+  if (h.ownerName === 'مریم احمدی' && (h.name?.includes('نیلوفر') || h.name?.includes('کردان'))) {
+    return true;
+  }
+  return false;
+};
+
+const purgeLegacyDemoCacheIfPresent = () => {
+  if (localStorage.getItem('homeyar_purged_demo_v2') === 'true') return;
+
+  try {
+    const rawHomes = getStored<Home[]>(STORAGE_KEYS.HOMES, []);
+    const purgedHomeIds = new Set<string>();
+    const cleanHomes = rawHomes.filter((h) => {
+      if (isLegacyDemoHomeRecord(h)) {
+        purgedHomeIds.add(h.id);
+        return false;
+      }
+      return true;
+    });
+
+    if (purgedHomeIds.size > 0 || rawHomes.some((h) => LEGACY_DEMO_HOME_IDS.has(h.id))) {
+      purgedHomeIds.forEach((id) => LEGACY_DEMO_HOME_IDS.add(id));
+      localStorage.setItem(STORAGE_KEYS.HOMES, JSON.stringify(cleanHomes));
+
+      const activeId = getStored<string>(STORAGE_KEYS.ACTIVE_HOME_ID, '');
+      if (purgedHomeIds.has(activeId) || LEGACY_DEMO_HOME_IDS.has(activeId)) {
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_HOME_ID, JSON.stringify(cleanHomes[0]?.id || ''));
+      }
+    }
+
+    const arrayKeys = [
+      STORAGE_KEYS.MEMBERS,
+      STORAGE_KEYS.ASSETS,
+      STORAGE_KEYS.MAINTENANCE,
+      STORAGE_KEYS.SCHEDULES,
+      STORAGE_KEYS.TRANSACTIONS,
+      STORAGE_KEYS.BUDGETS,
+      STORAGE_KEYS.DOCUMENTS,
+      STORAGE_KEYS.SHOPPING,
+      STORAGE_KEYS.INVENTORY,
+      STORAGE_KEYS.WAREHOUSES,
+      STORAGE_KEYS.UTILITIES,
+      STORAGE_KEYS.TASKS,
+      STORAGE_KEYS.REMINDERS,
+      STORAGE_KEYS.BANK_CARDS,
+      STORAGE_KEYS.NOTIFICATIONS,
+      STORAGE_KEYS.INVITES,
+    ];
+
+    arrayKeys.forEach((key) => {
+      const existing = getStored<any[]>(key, []);
+      if (existing.length === 0) return;
+      const filtered = existing.filter((item) => {
+        if (!item || typeof item !== 'object') return false;
+        if (LEGACY_DEMO_ITEM_IDS.has(item.id)) return false;
+        if (purgedHomeIds.size > 0 && item.homeId && purgedHomeIds.has(item.homeId)) return false;
+        return true;
+      });
+      if (filtered.length !== existing.length) {
+        localStorage.setItem(key, JSON.stringify(filtered));
+      }
+    });
+
+    localStorage.setItem('homeyar_purged_demo_v2', 'true');
+  } catch (err) {
+    console.warn('Failed purging legacy demo records:', err);
+  }
+};
+
+// Initialize storage with empty collections (clean raw app with zero demo data)
+export const initStorage = () => {
+  isSeedingStorage = true;
+  try {
+    purgeLegacyDemoCacheIfPresent();
+
+    if (!localStorage.getItem(STORAGE_KEYS.HOMES)) {
+      setStored(STORAGE_KEYS.HOMES, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.ACTIVE_HOME_ID)) {
+      const existingHomes = getStored<Home[]>(STORAGE_KEYS.HOMES, []);
+      setStored(STORAGE_KEYS.ACTIVE_HOME_ID, existingHomes[0]?.id || '');
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.MEMBERS)) {
+      setStored(STORAGE_KEYS.MEMBERS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.ASSETS)) {
+      setStored(STORAGE_KEYS.ASSETS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.MAINTENANCE)) {
+      setStored(STORAGE_KEYS.MAINTENANCE, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.SCHEDULES)) {
+      setStored(STORAGE_KEYS.SCHEDULES, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.TRANSACTIONS)) {
+      setStored(STORAGE_KEYS.TRANSACTIONS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.BUDGETS)) {
+      setStored(STORAGE_KEYS.BUDGETS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.DOCUMENTS)) {
+      setStored(STORAGE_KEYS.DOCUMENTS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.SHOPPING)) {
+      setStored(STORAGE_KEYS.SHOPPING, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.INVENTORY)) {
+      setStored(STORAGE_KEYS.INVENTORY, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.WAREHOUSES)) {
+      setStored(STORAGE_KEYS.WAREHOUSES, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.UTILITIES)) {
+      setStored(STORAGE_KEYS.UTILITIES, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.TASKS)) {
+      setStored(STORAGE_KEYS.TASKS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.REMINDERS)) {
+      setStored(STORAGE_KEYS.REMINDERS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.INSTALLMENTS)) {
+      setStored(STORAGE_KEYS.INSTALLMENTS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.VEHICLES)) {
+      setStored(STORAGE_KEYS.VEHICLES, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.VEHICLE_LOGS)) {
+      setStored(STORAGE_KEYS.VEHICLE_LOGS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.BANK_CARDS)) {
+      setStored(STORAGE_KEYS.BANK_CARDS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.BANK_NAMES)) {
+      setStored(STORAGE_KEYS.BANK_NAMES, DEFAULT_BANK_NAMES);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.TASK_CATEGORIES)) {
+      setStored(STORAGE_KEYS.TASK_CATEGORIES, DEFAULT_TASK_CATEGORIES);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.ROOMS)) {
+      setStored(STORAGE_KEYS.ROOMS, DEFAULT_ROOMS);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.SERVICE_TYPES)) {
+      setStored(STORAGE_KEYS.SERVICE_TYPES, DEFAULT_SERVICE_TYPES);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS)) {
+      setStored(STORAGE_KEYS.NOTIFICATIONS, []);
+    }
+
+    // Deduplicate identical untouched auto-default homes so a user never sees 2 properties by default
+    deduplicateUntouchedDefaultHomes();
+  } finally {
+    isSeedingStorage = false;
+    mirrorSnapshotToServiceWorker();
+  }
+};
+
+export const resetAllDemoData = () => {
+  isSeedingStorage = true;
+  let createdHome: Home | null = null;
+  let createdOwner: FamilyMember | null = null;
+  try {
+    const currentSession = getAuthSession();
+    const cleanHomeId = `home_${Date.now()}`;
+    const lang = getAppLanguage();
+
+    const cleanHome: Home = {
+      id: cleanHomeId,
+      name: lang === 'en' ? 'My Home' : 'خانه من',
+      type: 'apartment',
+      address: '',
+      city: '',
+      areaSqm: 0,
+      postalCode: '',
+      ownerId: currentSession?.userId || `owner_${Date.now()}`,
+      ownerName: currentSession?.name || (lang === 'en' ? 'Home Owner' : 'مدیر خانه'),
+      userRole: 'owner',
+      image: '/src/assets/images/homeyar_hero_home_1794470075027.jpg',
+      createdAt: getTodayPersian().str,
+    };
+    createdHome = cleanHome;
+
+    const ownerMember: FamilyMember | null = currentSession
+      ? {
+          id: `member_${Date.now()}`,
+          homeId: cleanHomeId,
+          name: currentSession.name,
+          relation: lang === 'en' ? 'Home Owner' : 'مالک و مدیر خانه',
+          role: 'owner',
+          email: currentSession.identifier?.includes('@') ? currentSession.identifier : '',
+          phone: '',
+          avatar: '👩‍💼',
+          joinedDate: getTodayPersian().str,
+          isCurrentUser: true,
+        }
+      : null;
+    createdOwner = ownerMember;
+
+    // Remove per-chat / popup caches
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('homeyar_assistant_chat_') || k.startsWith('homeyar_popup_seen_'))
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+    localStorage.setItem(STORAGE_KEYS.WIPED_FLAG, 'true');
+    localStorage.setItem('homeyar_purged_demo_v2', 'true');
+    setStored(STORAGE_KEYS.HOMES, [cleanHome]);
+    setStored(STORAGE_KEYS.ACTIVE_HOME_ID, cleanHomeId);
+    setStored(STORAGE_KEYS.MEMBERS, ownerMember ? [ownerMember] : []);
+    setStored(STORAGE_KEYS.ASSETS, []);
+    setStored(STORAGE_KEYS.MAINTENANCE, []);
+    setStored(STORAGE_KEYS.SCHEDULES, []);
+    setStored(STORAGE_KEYS.TRANSACTIONS, []);
+    setStored(STORAGE_KEYS.BUDGETS, []);
+    setStored(STORAGE_KEYS.DOCUMENTS, []);
+    setStored(STORAGE_KEYS.SHOPPING, []);
+    setStored(STORAGE_KEYS.INVENTORY, []);
+    setStored(STORAGE_KEYS.UTILITIES, []);
+    setStored(STORAGE_KEYS.TASKS, []);
+    setStored(STORAGE_KEYS.REMINDERS, []);
+    setStored(STORAGE_KEYS.CALENDAR_NOTES, []);
+    setStored(STORAGE_KEYS.INSTALLMENTS, []);
+    setStored(STORAGE_KEYS.VEHICLES, []);
+    setStored(STORAGE_KEYS.VEHICLE_LOGS, []);
+    setStored(STORAGE_KEYS.NOTIFICATIONS, []);
+    setStored(STORAGE_KEYS.BANK_CARDS, []);
+    setStored(STORAGE_KEYS.INVITES, []);
+    setStored(STORAGE_KEYS.WAREHOUSES, []);
+    setStored(STORAGE_KEYS.CATEGORY_COLORS, {});
+    setStored(STORAGE_KEYS.BANK_NAMES, DEFAULT_BANK_NAMES);
+    setStored(STORAGE_KEYS.TASK_CATEGORIES, DEFAULT_TASK_CATEGORIES);
+    setStored(STORAGE_KEYS.ROOMS, DEFAULT_ROOMS);
+    setStored(STORAGE_KEYS.SERVICE_TYPES, DEFAULT_SERVICE_TYPES);
+  } finally {
+    isSeedingStorage = false;
+    mirrorSnapshotToServiceWorker();
+    notifyListeners();
+  }
+
+  if (createdHome) {
+    void cloudActionHooks.onResetCloudData?.(createdHome, createdOwner);
+  }
+};
+
+/* --- HOMES --- */
+export const getHomes = (): Home[] => getStored<Home[]>(STORAGE_KEYS.HOMES, []);
+export const getActiveHomeId = (): string =>
+  getStored<string>(STORAGE_KEYS.ACTIVE_HOME_ID, '');
+export const setActiveHomeId = (homeId: string) => {
+  setStored(STORAGE_KEYS.ACTIVE_HOME_ID, homeId);
+};
+
+export const isUntouchedDefaultHome = (h: Home): boolean => {
+  const n = (h.name || '').trim();
+  const isDefaultTitle = n === 'خانه من' || n === 'My Home';
+  return (
+    isDefaultTitle &&
+    !(h.address || '').trim() &&
+    !(h.city || '').trim() &&
+    (!h.areaSqm || h.areaSqm === 0) &&
+    !(h.notes || '').trim()
+  );
+};
+
+export const homeHasAnySubRecords = (homeId: string): boolean => {
+  const dataKeys = [
+    STORAGE_KEYS.ASSETS,
+    STORAGE_KEYS.MAINTENANCE,
+    STORAGE_KEYS.SCHEDULES,
+    STORAGE_KEYS.TRANSACTIONS,
+    STORAGE_KEYS.BUDGETS,
+    STORAGE_KEYS.DOCUMENTS,
+    STORAGE_KEYS.SHOPPING,
+    STORAGE_KEYS.INVENTORY,
+    STORAGE_KEYS.WAREHOUSES,
+    STORAGE_KEYS.UTILITIES,
+    STORAGE_KEYS.TASKS,
+    STORAGE_KEYS.REMINDERS,
+    STORAGE_KEYS.CALENDAR_NOTES,
+    STORAGE_KEYS.INSTALLMENTS,
+    STORAGE_KEYS.VEHICLES,
+    STORAGE_KEYS.VEHICLE_LOGS,
+    STORAGE_KEYS.BANK_CARDS,
+  ];
+  return dataKeys.some((k) => {
+    const arr = getStored<any[]>(k, []);
+    return Array.isArray(arr) && arr.some((row) => row?.homeId === homeId);
+  });
+};
+
+export const deduplicateUntouchedDefaultHomes = () => {
+  const allHomes = getHomes();
+  if (allHomes.length <= 1) return;
+
+  const groupedByOwner = new Map<string, Home[]>();
+  allHomes.forEach((h) => {
+    const key = h.ownerId || '__no_owner__';
+    const list = groupedByOwner.get(key) || [];
+    list.push(h);
+    groupedByOwner.set(key, list);
+  });
+
+  const idsToRemove = new Set<string>();
+  const activeId = getActiveHomeId();
+
+  groupedByOwner.forEach((group) => {
+    if (group.length <= 1) return;
+    const untouchedEmpty = group.filter(
+      (h) => isUntouchedDefaultHome(h) && !homeHasAnySubRecords(h.id)
+    );
+    if (untouchedEmpty.length === 0) return;
+
+    // If user already has customized/populated homes in this owner group, drop all redundant empty defaults;
+    // otherwise keep only 1 untouched default home (preferring the active one).
+    const hasCustomOrPopulated = group.some((h) => !untouchedEmpty.some((u) => u.id === h.id));
+    if (hasCustomOrPopulated) {
+      untouchedEmpty.forEach((u) => idsToRemove.add(u.id));
+    } else {
+      const keep = untouchedEmpty.find((u) => u.id === activeId) || untouchedEmpty[0];
+      untouchedEmpty.forEach((u) => {
+        if (u.id !== keep.id) idsToRemove.add(u.id);
+      });
+    }
+  });
+
+  if (idsToRemove.size === 0) return;
+
+  const nextHomes = allHomes.filter((h) => !idsToRemove.has(h.id));
+  localStorage.setItem(STORAGE_KEYS.HOMES, JSON.stringify(nextHomes));
+
+  const members = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+  const nextMembers = members.filter((m) => !idsToRemove.has(m.homeId));
+  if (nextMembers.length !== members.length) {
+    localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(nextMembers));
+  }
+
+  if (idsToRemove.has(activeId)) {
+    localStorage.setItem(STORAGE_KEYS.ACTIVE_HOME_ID, JSON.stringify(nextHomes[0]?.id || ''));
+  }
+};
+
+export const getHomesForSession = (session?: AuthSession | null): Home[] => {
+  if (!session) return [];
+  const allHomes = getHomes();
+  const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+  const users = getRegisteredUsers();
+  const sessionUser = users.find((u) => u.id === session.userId);
+  const normId = (session.identifier || '').trim().toLowerCase();
+  const normEmail = (sessionUser?.email || (normId.includes('@') ? normId : '')).trim().toLowerCase();
+  const normPhone = (sessionUser?.phone || '').trim().toLowerCase();
+
+  return allHomes.filter((h) => {
+    if (h.ownerId === session.userId || (normId && h.ownerId === session.identifier)) {
+      return true;
+    }
+    const cloudMemberUids = (h as Home & { memberUids?: string[] }).memberUids;
+    if (Array.isArray(cloudMemberUids) && cloudMemberUids.includes(session.userId)) {
+      return true;
+    }
+    return allMembers.some((m) => {
+      if (m.homeId !== h.id) return false;
+      const mExt = m as FamilyMember & { uid?: string; userId?: string };
+      if (mExt.uid === session.userId || mExt.userId === session.userId) return true;
+      if (normEmail && m.email && m.email.trim().toLowerCase() === normEmail) return true;
+      if (normPhone && m.phone && m.phone.trim().toLowerCase() === normPhone) return true;
+      return false;
+    });
+  });
+};
+
+export const ensureCleanHomeForUser = (payload: {
+  ownerId: string;
+  ownerName: string;
+  language?: AppLanguage;
+  email?: string;
+  phone?: string;
+  forceCreateNew?: boolean;
+}): Home => {
+  const allHomes = getHomes();
+  const ownedOrJoined = allHomes.filter(
+    (h) =>
+      h.ownerId === payload.ownerId ||
+      (h as Home & { memberUids?: string[] }).memberUids?.includes(payload.ownerId)
+  );
+  if (!payload.forceCreateNew && ownedOrJoined.length > 0) {
+    const active = ownedOrJoined.find((h) => h.id === getActiveHomeId()) || ownedOrJoined[0];
+    if (!getActiveHomeId() || getActiveHomeId() !== active.id) {
+      setActiveHomeId(active.id);
+    }
+    return active;
+  }
+  // Never spawn a second untouched default home if this user already has an untouched empty default home
+  const existingDefault = ownedOrJoined.find(
+    (h) => isUntouchedDefaultHome(h) && !homeHasAnySubRecords(h.id)
+  );
+  if (existingDefault) {
+    setActiveHomeId(existingDefault.id);
+    return existingDefault;
+  }
+
+  const isEn = payload.language === 'en';
+  const cleanHome: Home = {
+    id: `home_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    name: isEn ? 'My Home' : 'خانه من',
+    type: 'apartment',
+    address: '',
+    city: '',
+    areaSqm: 0,
+    postalCode: '',
+    ownerId: payload.ownerId,
+    ownerName: payload.ownerName,
+    userRole: 'owner',
+    image: '/src/assets/images/homeyar_hero_home_1794470075027.jpg',
+    createdAt: getTodayPersian().str,
+  };
+  setStored(STORAGE_KEYS.HOMES, [cleanHome, ...allHomes]);
+  setActiveHomeId(cleanHome.id);
+
+  const members = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+  const normName = payload.ownerName.replace(/\s+/g, ' ').trim().toLowerCase();
+  const alreadyMember = members.some(
+    (m) =>
+      m.homeId === cleanHome.id &&
+      m.name.replace(/\s+/g, ' ').trim().toLowerCase() === normName
+  );
+  if (!alreadyMember) {
+    const memberPayload = {
+      homeId: cleanHome.id,
+      uid: payload.ownerId,
+      name: payload.ownerName,
+      relation: isEn ? 'Home Owner' : 'مالک و مدیر خانه',
+      role: 'owner' as UserRole,
+      email: payload.email || '',
+      phone: payload.phone || '',
+      avatar: '👩‍💼',
+      joinedDate: getTodayPersian().str,
+      isCurrentUser: true,
+    };
+    addFamilyMember(memberPayload as Omit<FamilyMember, 'id'>);
+  }
+
+  return cleanHome;
+};
+export const getActiveHome = (): Home | undefined => {
+  const session = getAuthSession();
+  const homes = session ? getHomesForSession(session) : getHomes();
+  const activeId = getActiveHomeId();
+  return homes.find((h) => h.id === activeId) || homes[0];
+};
+
+export const createHome = (homeData: Omit<Home, 'id' | 'createdAt'>): Home => {
+  const homes = getHomes();
+  const newHome: Home = {
+    ...homeData,
+    id: `home_${Date.now()}`,
+    createdAt: new Date().toLocaleDateString('fa-IR'),
+  };
+  setStored(STORAGE_KEYS.HOMES, [newHome, ...homes]);
+  setActiveHomeId(newHome.id);
+  return newHome;
+};
+
+export const updateHome = (updated: Home) => {
+  const homes = getHomes().map((h) => (h.id === updated.id ? updated : h));
+  setStored(STORAGE_KEYS.HOMES, homes);
+};
+
+export const deleteHome = (homeId: string) => {
+  const homes = getHomes().filter((h) => h.id !== homeId);
+  setStored(STORAGE_KEYS.HOMES, homes);
+  if (getActiveHomeId() === homeId && homes.length > 0) {
+    setActiveHomeId(homes[0].id);
+  }
+};
+
+/* --- ASSETS --- */
+export const getAssetsByHome = (homeId: string): Asset[] => {
+  const all = getStored<Asset[]>(STORAGE_KEYS.ASSETS, INITIAL_ASSETS);
+  return all.filter((a) => a.homeId === homeId);
+};
+
+export const ensureMaintenanceIssueForAsset = (asset: Asset): MaintenanceIssue | null => {
+  if (asset.status !== 'in_repair') return null;
+  const all = getStored<MaintenanceIssue[]>(STORAGE_KEYS.MAINTENANCE, INITIAL_MAINTENANCE_ISSUES);
+  const hasOpen = all.some(
+    (m) =>
+      m.homeId === asset.homeId &&
+      m.assetId === asset.id &&
+      m.status !== 'completed' &&
+      m.status !== 'cancelled'
+  );
+  if (hasOpen) return null;
+
+  const newIssue: MaintenanceIssue = {
+    id: `maint_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    homeId: asset.homeId,
+    assetId: asset.id,
+    assetName: asset.name,
+    title: `نیاز به سرویس یا تعمیر: ${asset.name}`,
+    description:
+      asset.notes?.trim() ||
+      `این دستگاه در بخش لوازم و دارایی‌ها در وضعیت «در دست تعمیر / نیازمند سرویس» ثبت شده است.`,
+    priority: 'high',
+    status: 'reported',
+    reportedDate: getTodayPersian().str,
+  };
+  setStored(STORAGE_KEYS.MAINTENANCE, [newIssue, ...all]);
+  return newIssue;
+};
+
+export const addAsset = (asset: Omit<Asset, 'id'>): { asset: Asset; createdIssue: MaintenanceIssue | null } => {
+  const all = getStored<Asset[]>(STORAGE_KEYS.ASSETS, INITIAL_ASSETS);
+  const newAsset: Asset = { ...asset, id: `asset_${Date.now()}` };
+  setStored(STORAGE_KEYS.ASSETS, [newAsset, ...all]);
+  const createdIssue = ensureMaintenanceIssueForAsset(newAsset);
+  return { asset: newAsset, createdIssue };
+};
+
+export const updateAsset = (updated: Asset): { createdIssue: MaintenanceIssue | null } => {
+  const all = getStored<Asset[]>(STORAGE_KEYS.ASSETS, INITIAL_ASSETS).map((a) =>
+    a.id === updated.id ? updated : a
+  );
+  setStored(STORAGE_KEYS.ASSETS, all);
+  const createdIssue = ensureMaintenanceIssueForAsset(updated);
+  return { createdIssue };
+};
+
+export const deleteAsset = (assetId: string) => {
+  const all = getStored<Asset[]>(STORAGE_KEYS.ASSETS, INITIAL_ASSETS).filter((a) => a.id !== assetId);
+  setStored(STORAGE_KEYS.ASSETS, all);
+};
+
+/* --- MAINTENANCE --- */
+export const getMaintenanceByHome = (homeId: string): MaintenanceIssue[] => {
+  const all = getStored<MaintenanceIssue[]>(STORAGE_KEYS.MAINTENANCE, INITIAL_MAINTENANCE_ISSUES);
+  return all.filter((m) => m.homeId === homeId);
+};
+
+export const addMaintenanceIssue = (issue: Omit<MaintenanceIssue, 'id'>): MaintenanceIssue => {
+  const all = getStored<MaintenanceIssue[]>(STORAGE_KEYS.MAINTENANCE, INITIAL_MAINTENANCE_ISSUES);
+  const newIssue: MaintenanceIssue = { ...issue, id: `maint_${Date.now()}` };
+  setStored(STORAGE_KEYS.MAINTENANCE, [newIssue, ...all]);
+  return newIssue;
+};
+
+export const updateMaintenanceIssue = (updated: MaintenanceIssue) => {
+  const all = getStored<MaintenanceIssue[]>(STORAGE_KEYS.MAINTENANCE, INITIAL_MAINTENANCE_ISSUES).map(
+    (m) => (m.id === updated.id ? updated : m)
+  );
+  setStored(STORAGE_KEYS.MAINTENANCE, all);
+};
+
+export const deleteMaintenanceIssue = (id: string) => {
+  const all = getStored<MaintenanceIssue[]>(STORAGE_KEYS.MAINTENANCE, INITIAL_MAINTENANCE_ISSUES).filter(
+    (m) => m.id !== id
+  );
+  setStored(STORAGE_KEYS.MAINTENANCE, all);
+};
+
+export const getSchedulesByHome = (homeId: string): PeriodicMaintenanceSchedule[] => {
+  const all = getStored<PeriodicMaintenanceSchedule[]>(
+    STORAGE_KEYS.SCHEDULES,
+    INITIAL_MAINTENANCE_SCHEDULES
+  );
+  return all.filter((s) => s.homeId === homeId);
+};
+
+export const addMaintenanceSchedule = (schedule: Omit<PeriodicMaintenanceSchedule, 'id'>) => {
+  const all = getStored<PeriodicMaintenanceSchedule[]>(
+    STORAGE_KEYS.SCHEDULES,
+    INITIAL_MAINTENANCE_SCHEDULES
+  );
+  const newSchedule = { ...schedule, id: `sched_${Date.now()}` };
+  setStored(STORAGE_KEYS.SCHEDULES, [newSchedule, ...all]);
+};
+
+/* --- FINANCE --- */
+export const getTransactionsByHome = (homeId: string): FinancialTransaction[] => {
+  const all = getStored<FinancialTransaction[]>(
+    STORAGE_KEYS.TRANSACTIONS,
+    INITIAL_FINANCIAL_TRANSACTIONS
+  );
+  return all.filter((t) => t.homeId === homeId);
+};
+
+export const addTransaction = (t: Omit<FinancialTransaction, 'id'>): FinancialTransaction => {
+  const all = getStored<FinancialTransaction[]>(
+    STORAGE_KEYS.TRANSACTIONS,
+    INITIAL_FINANCIAL_TRANSACTIONS
+  );
+  const newTrx: FinancialTransaction = { ...t, id: `trx_${Date.now()}` };
+  setStored(STORAGE_KEYS.TRANSACTIONS, [newTrx, ...all]);
+  return newTrx;
+};
+
+export const updateTransaction = (updated: FinancialTransaction) => {
+  const all = getStored<FinancialTransaction[]>(
+    STORAGE_KEYS.TRANSACTIONS,
+    INITIAL_FINANCIAL_TRANSACTIONS
+  ).map((t) => (t.id === updated.id ? updated : t));
+  setStored(STORAGE_KEYS.TRANSACTIONS, all);
+};
+
+export const deleteTransaction = (id: string) => {
+  const all = getStored<FinancialTransaction[]>(
+    STORAGE_KEYS.TRANSACTIONS,
+    INITIAL_FINANCIAL_TRANSACTIONS
+  );
+  setStored(
+    STORAGE_KEYS.TRANSACTIONS,
+    all.filter((t) => t.id !== id)
+  );
+};
+
+export const getBudgetByHome = (homeId: string): MonthlyBudget | undefined => {
+  const all = getStored<MonthlyBudget[]>(STORAGE_KEYS.BUDGETS, INITIAL_MONTHLY_BUDGETS);
+  return all.find((b) => b.homeId === homeId);
+};
+
+export const updateBudget = (budget: MonthlyBudget) => {
+  const all = getStored<MonthlyBudget[]>(STORAGE_KEYS.BUDGETS, INITIAL_MONTHLY_BUDGETS);
+  const exists = all.some((b) => b.id === budget.id || b.homeId === budget.homeId);
+  const next = exists
+    ? all.map((b) => (b.id === budget.id || b.homeId === budget.homeId ? { ...budget, id: b.id } : b))
+    : [budget, ...all];
+  setStored(STORAGE_KEYS.BUDGETS, next);
+};
+
+/* --- DOCUMENTS --- */
+export const getDocumentsByHome = (homeId: string): DocumentItem[] => {
+  const all = getStored<DocumentItem[]>(STORAGE_KEYS.DOCUMENTS, INITIAL_DOCUMENTS);
+  return all.filter((d) => d.homeId === homeId);
+};
+
+export const addDocument = (doc: Omit<DocumentItem, 'id'>): DocumentItem => {
+  const all = getStored<DocumentItem[]>(STORAGE_KEYS.DOCUMENTS, INITIAL_DOCUMENTS);
+  const newDoc: DocumentItem = { ...doc, id: `doc_${Date.now()}` };
+  setStored(STORAGE_KEYS.DOCUMENTS, [newDoc, ...all]);
+  return newDoc;
+};
+
+export const deleteDocument = (id: string) => {
+  const all = getStored<DocumentItem[]>(STORAGE_KEYS.DOCUMENTS, INITIAL_DOCUMENTS).filter(
+    (d) => d.id !== id
+  );
+  setStored(STORAGE_KEYS.DOCUMENTS, all);
+};
+
+/* --- FAMILY --- */
+export const getMembersByHome = (homeId: string): FamilyMember[] => {
+  const all = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, INITIAL_FAMILY_MEMBERS);
+  return all.filter((m) => m.homeId === homeId);
+};
+
+export const addFamilyMember = (member: Omit<FamilyMember, 'id'>): FamilyMember => {
+  const all = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, INITIAL_FAMILY_MEMBERS);
+  const newMember: FamilyMember = { ...member, id: `member_${Date.now()}` };
+  setStored(STORAGE_KEYS.MEMBERS, [...all, newMember]);
+  return newMember;
+};
+
+export const updateFamilyMember = (updated: FamilyMember) => {
+  const existingList = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, INITIAL_FAMILY_MEMBERS);
+  const previous = existingList.find((m) => m.id === updated.id);
+  const all = existingList.map((m) => (m.id === updated.id ? updated : m));
+  setStored(STORAGE_KEYS.MEMBERS, all);
+
+  // Sync active AuthSession & UserAccount if the current user's member profile was edited
+  const session = getAuthSession();
+  if (session && previous) {
+    const matchesByName =
+      previous.name.trim().toLowerCase() === session.name.trim().toLowerCase();
+    const matchesByCurrent = Boolean(previous.isCurrentUser || updated.isCurrentUser);
+    if (matchesByName || matchesByCurrent) {
+      if (updated.name.trim() && updated.name.trim() !== session.name.trim()) {
+        setStored(STORAGE_KEYS.AUTH_SESSION, {
+          ...session,
+          name: updated.name.trim(),
+        });
+        const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+        setStored(
+          STORAGE_KEYS.USERS,
+          users.map((u) =>
+            u.id === session.userId ? { ...u, name: updated.name.trim() } : u
+          )
+        );
+      }
+    }
+  }
+};
+
+export const deleteFamilyMember = (id: string) => {
+  const all = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, INITIAL_FAMILY_MEMBERS).filter(
+    (m) => m.id !== id
+  );
+  setStored(STORAGE_KEYS.MEMBERS, all);
+};
+
+/* --- SHOPPING & INVENTORY --- */
+export const getShoppingItemsByHome = (homeId: string): ShoppingItem[] => {
+  const all = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS);
+  return all.filter((s) => s.homeId === homeId);
+};
+
+export const addShoppingItem = (
+  item: Omit<ShoppingItem, 'id'>,
+  options?: { suppressNotification?: boolean }
+): ShoppingItem => {
+  const all = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS);
+  const newItem: ShoppingItem = {
+    ...item,
+    createdAt: item.createdAt || getTodayPersian().str,
+    id: `shop_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+  };
+  setStored(STORAGE_KEYS.SHOPPING, [newItem, ...all]);
+
+  if (!options?.suppressNotification && (newItem.assignedMemberId || newItem.assignedMemberName)) {
+    const targetName = newItem.assignedMemberName || 'همه اعضای خانواده';
+    const targetId = newItem.assignedMemberId || (targetName.includes('همه') ? 'all' : undefined);
+    addNotification({
+      homeId: newItem.homeId,
+      title: `خرید جدید برای ${targetName}`,
+      message: `کالای «${newItem.title}» (${newItem.quantity} ${newItem.unit}) به لیست خرید ${targetName} اضافه شد.`,
+      targetMemberId: targetId,
+      targetMemberName: targetName,
+      targetModule: 'shopping',
+      targetItemId: newItem.id,
+      type: 'shopping_list',
+    });
+  }
+
+  return newItem;
+};
+
+export const addShoppingItemsBatch = (
+  homeId: string,
+  listGroup: string,
+  items: Array<Omit<ShoppingItem, 'id' | 'homeId'>>,
+  options?: { suppressNotification?: boolean }
+): ShoppingItem[] => {
+  if (!items.length) return [];
+  const all = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS);
+  const ts = Date.now();
+  const groupName = listGroup.trim() || undefined;
+  const created = items.map((item, idx) => ({
+    ...item,
+    homeId,
+    listGroup: groupName,
+    createdAt: item.createdAt || getTodayPersian().str,
+    id: `shop_${ts}_${idx}`,
+  }));
+  setStored(STORAGE_KEYS.SHOPPING, [...created, ...all]);
+
+  if (!options?.suppressNotification) {
+    const firstAssigned = created.find((c) => c.assignedMemberId || c.assignedMemberName);
+    if (firstAssigned) {
+      const targetName = firstAssigned.assignedMemberName || 'همه اعضای خانواده';
+      const targetId =
+        firstAssigned.assignedMemberId || (targetName.includes('همه') ? 'all' : undefined);
+      const previewTitles = created
+        .slice(0, 3)
+        .map((i) => `${i.title} (${i.quantity} ${i.unit})`)
+        .join('، ');
+      const extra = created.length > 3 ? ` و ${created.length - 3} قلم دیگر` : '';
+      addNotification({
+        homeId,
+        title: `لیست خرید جدید برای ${targetName}`,
+        message: `${groupName || 'لیست خرید'}: ${previewTitles}${extra}`,
+        targetMemberId: targetId,
+        targetMemberName: targetName,
+        targetModule: 'shopping',
+        targetItemId: firstAssigned.id,
+        type: 'shopping_list',
+      });
+    }
+  }
+
+  return created;
+};
+
+export const updateShoppingItem = (updated: ShoppingItem) => {
+  const all = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS).map((item) =>
+    item.id === updated.id ? updated : item
+  );
+  setStored(STORAGE_KEYS.SHOPPING, all);
+};
+
+export const reassignShoppingRecipient = (
+  homeId: string,
+  itemIds: string[],
+  recipient: { memberId?: string; memberName?: string }
+) => {
+  if (!itemIds.length) return;
+  const idSet = new Set(itemIds);
+  const affectedTitles = new Set<string>();
+  const affectedRawTitles: string[] = [];
+
+  const shopAll = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS).map(
+    (item) => {
+      if (item.homeId === homeId && idSet.has(item.id)) {
+        affectedTitles.add(item.title.trim().toLowerCase());
+        affectedRawTitles.push(item.title.trim());
+        return {
+          ...item,
+          assignedMemberId: recipient.memberId || undefined,
+          assignedMemberName: recipient.memberName || undefined,
+        };
+      }
+      return item;
+    }
+  );
+  setStored(STORAGE_KEYS.SHOPPING, shopAll);
+
+  if (affectedTitles.size > 0) {
+    const invAll = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS);
+    let invChanged = false;
+    const nextInv = invAll.map((inv) => {
+      if (
+        inv.homeId === homeId &&
+        affectedTitles.has(inv.title.trim().toLowerCase())
+      ) {
+        invChanged = true;
+        return {
+          ...inv,
+          buyerMemberId: recipient.memberId || undefined,
+          buyerMemberName: recipient.memberName || undefined,
+        };
+      }
+      return inv;
+    });
+    if (invChanged) {
+      setStored(STORAGE_KEYS.INVENTORY, nextInv);
+    }
+
+    if (recipient.memberId || recipient.memberName) {
+      const targetName = recipient.memberName || 'همه اعضای خانواده';
+      const preview = affectedRawTitles.slice(0, 3).join('، ');
+      const extra = affectedRawTitles.length > 3 ? ` و ${affectedRawTitles.length - 3} قلم دیگر` : '';
+      addNotification({
+        homeId,
+        title: `ارجاع خرید جدید به ${targetName}`,
+        message: `مسئولیت خرید «${preview}${extra}» به ${targetName} سپرده شد.`,
+        targetMemberId: recipient.memberId || (targetName.includes('همه') ? 'all' : undefined),
+        targetMemberName: targetName,
+        targetModule: 'shopping',
+        targetItemId: itemIds[0],
+        type: 'shopping_list',
+      });
+    }
+  }
+};
+
+export const purchaseShoppingItem = (
+  id: string,
+  actualPrice: number,
+  addToInventory: boolean = true,
+  inventoryMeta?: {
+    minThreshold?: number;
+    location?: string;
+    warehouseId?: string;
+    quantity?: number;
+    unit?: string;
+  }
+) => {
+  let targetItem: ShoppingItem | undefined;
+  const todayStr = getTodayPersian().str;
+
+  const all = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS).map((item) => {
+    if (item.id === id) {
+      const updatedItem: ShoppingItem = {
+        ...item,
+        isPurchased: true,
+        purchasedAt: todayStr,
+        actualPrice: Math.max(0, actualPrice),
+        estimatedPrice: Math.max(0, actualPrice),
+        quantity: inventoryMeta?.quantity ?? item.quantity,
+        unit: inventoryMeta?.unit ?? item.unit,
+      };
+      targetItem = updatedItem;
+      return updatedItem;
+    }
+    return item;
+  });
+  setStored(STORAGE_KEYS.SHOPPING, all);
+
+  if (targetItem) {
+    const finalCost = Math.max(
+      0,
+      Math.round(actualPrice > 0 ? actualPrice : targetItem.estimatedPrice || 0)
+    );
+    if (finalCost > 0) {
+      const catMap: Record<ShoppingItem['category'], FinancialTransaction['category']> = {
+        supermarket: 'groceries',
+        produce: 'groceries',
+        cleaning_supplies: 'household_goods',
+        home_decor: 'household_goods',
+        tools_repairs: 'maintenance',
+        other: 'other',
+      };
+      const trxAll = getStored<FinancialTransaction[]>(
+        STORAGE_KEYS.TRANSACTIONS,
+        INITIAL_FINANCIAL_TRANSACTIONS
+      );
+      const qtyUsed = inventoryMeta?.quantity ?? targetItem.quantity;
+      const unitUsed = inventoryMeta?.unit ?? targetItem.unit;
+      const newTrx: FinancialTransaction = {
+        id: `trx_shop_${Date.now()}`,
+        homeId: targetItem.homeId,
+        type: 'expense',
+        category: catMap[targetItem.category] || 'groceries',
+        title: `خرید: ${targetItem.title}`,
+        amount: finalCost,
+        date: todayStr,
+        paidByMemberId: targetItem.assignedMemberId,
+        paidByMemberName: targetItem.assignedMemberName,
+        paymentMethod: 'card',
+        notes: `ثبت خودکار از بخش خرید خانه (${qtyUsed} ${unitUsed})`,
+      };
+      setStored(STORAGE_KEYS.TRANSACTIONS, [newTrx, ...trxAll]);
+    }
+  }
+
+  if (targetItem && addToInventory) {
+    const qtyToAdd = inventoryMeta?.quantity ?? targetItem.quantity;
+    const unitToUse = inventoryMeta?.unit ?? targetItem.unit;
+    const minThresh = inventoryMeta?.minThreshold ?? Math.max(1, Math.floor(qtyToAdd / 2) || 1);
+    const warehouses = getWarehousesByHome(targetItem.homeId);
+    const matchedWarehouse = inventoryMeta?.warehouseId
+      ? warehouses.find((w) => w.id === inventoryMeta.warehouseId)
+      : warehouses[0];
+    const locationToUse =
+      inventoryMeta?.location?.trim() || matchedWarehouse?.name || 'انبارک خانه';
+    const warehouseIdToUse = matchedWarehouse?.id;
+
+    const invAll = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS);
+    const existingIdx = invAll.findIndex(
+      (inv) =>
+        inv.homeId === targetItem!.homeId &&
+        inv.title.trim().toLowerCase() === targetItem!.title.trim().toLowerCase() &&
+        (!warehouseIdToUse || !inv.warehouseId || inv.warehouseId === warehouseIdToUse)
+    );
+
+    if (existingIdx >= 0) {
+      const existing = invAll[existingIdx];
+      const nextQty = existing.quantity + qtyToAdd;
+      const nextThresh = inventoryMeta?.minThreshold ?? existing.minThreshold;
+      invAll[existingIdx] = {
+        ...existing,
+        warehouseId: warehouseIdToUse || existing.warehouseId,
+        quantity: nextQty,
+        minThreshold: nextThresh,
+        unit: unitToUse || existing.unit,
+        location: locationToUse || existing.location,
+        isLowStock: nextQty <= nextThresh,
+        buyerMemberId: targetItem.assignedMemberId || existing.buyerMemberId,
+        buyerMemberName: targetItem.assignedMemberName || existing.buyerMemberName,
+      };
+      setStored(STORAGE_KEYS.INVENTORY, invAll);
+    } else {
+      const catLabels: Record<string, string> = {
+        supermarket: 'مواد غذایی و خواربار',
+        produce: 'میوه و سبزیجات',
+        cleaning_supplies: 'شوینده و بهداشتی',
+        tools_repairs: 'ابزار و ملزومات فنی',
+        home_decor: 'لوازم و دکور خانه',
+        other: 'سایر اقلام',
+      };
+      const newInv: InventoryItem = {
+        id: `inv_${Date.now()}`,
+        homeId: targetItem.homeId,
+        warehouseId: warehouseIdToUse,
+        title: targetItem.title,
+        category: catLabels[targetItem.category] || 'سایر اقلام',
+        quantity: qtyToAdd,
+        minThreshold: minThresh,
+        unit: unitToUse,
+        location: locationToUse,
+        isLowStock: qtyToAdd <= minThresh,
+        buyerMemberId: targetItem.assignedMemberId,
+        buyerMemberName: targetItem.assignedMemberName,
+      };
+      setStored(STORAGE_KEYS.INVENTORY, [newInv, ...invAll]);
+    }
+  }
+};
+
+export const toggleShoppingPurchased = (id: string) => {
+  const all = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS).map((item) => {
+    if (item.id === id) {
+      const nextPurchased = !item.isPurchased;
+      return {
+        ...item,
+        isPurchased: nextPurchased,
+        purchasedAt: nextPurchased ? getTodayPersian().str : undefined,
+      };
+    }
+    return item;
+  });
+  setStored(STORAGE_KEYS.SHOPPING, all);
+};
+
+export interface ScannedPurchaseEntry {
+  title: string;
+  quantity: number;
+  unit: string;
+  price: number;
+  category: ShoppingItem['category'];
+  matchedPendingId?: string;
+}
+
+export const batchRecordScannedPurchases = (
+  homeId: string,
+  entries: ScannedPurchaseEntry[],
+  options: {
+    purchaseDate: string;
+    addToInventory: boolean;
+    recordExpenseTransaction: boolean;
+    storeName?: string;
+    warehouseId?: string;
+  }
+) => {
+  if (!entries.length) return { count: 0, totalAmount: 0 };
+
+  const todayStr = options.purchaseDate || getTodayPersian().str;
+  const nowTs = Date.now();
+  const catLabels: Record<string, string> = {
+    supermarket: 'مواد غذایی و خواربار',
+    produce: 'میوه و سبزیجات',
+    cleaning_supplies: 'شوینده و بهداشتی',
+    tools_repairs: 'ابزار و ملزومات فنی',
+    home_decor: 'لوازم و دکور خانه',
+    other: 'سایر اقلام',
+  };
+
+  const warehouses = getWarehousesByHome(homeId);
+  const targetWh = options.warehouseId
+    ? warehouses.find((w) => w.id === options.warehouseId)
+    : warehouses[0];
+
+  let shopAll = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS);
+  let invAll = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS);
+
+  const newShopItems: ShoppingItem[] = [];
+  let totalAmount = 0;
+
+  entries.forEach((entry, idx) => {
+    const cleanTitle = entry.title.trim();
+    if (!cleanTitle) return;
+    const qty = Math.max(0.1, Number(entry.quantity) || 1);
+    const unit = entry.unit.trim() || 'عدد';
+    const price = Math.max(0, Math.round(Number(entry.price) || 0));
+    totalAmount += price;
+
+    // Update existing pending item if matched
+    let updatedExisting = false;
+    if (entry.matchedPendingId) {
+      shopAll = shopAll.map((item) => {
+        if (item.id === entry.matchedPendingId) {
+          updatedExisting = true;
+          return {
+            ...item,
+            title: cleanTitle,
+            category: entry.category,
+            quantity: qty,
+            unit,
+            actualPrice: price,
+            estimatedPrice: price,
+            isPurchased: true,
+            purchasedAt: todayStr,
+          };
+        }
+        return item;
+      });
+    }
+
+    if (!updatedExisting) {
+      newShopItems.push({
+        id: `shop_${nowTs}_${idx}`,
+        homeId,
+        title: cleanTitle,
+        category: entry.category,
+        quantity: qty,
+        unit,
+        estimatedPrice: price,
+        actualPrice: price,
+        createdAt: todayStr,
+        isPurchased: true,
+        purchasedAt: todayStr,
+        priority: 'normal',
+      });
+    }
+
+    if (options.addToInventory) {
+      const existingIdx = invAll.findIndex(
+        (inv) =>
+          inv.homeId === homeId &&
+          inv.title.trim().toLowerCase() === cleanTitle.toLowerCase() &&
+          (!targetWh || !inv.warehouseId || inv.warehouseId === targetWh.id)
+      );
+      if (existingIdx >= 0) {
+        const existing = invAll[existingIdx];
+        const nextQty = existing.quantity + qty;
+        invAll[existingIdx] = {
+          ...existing,
+          warehouseId: targetWh?.id || existing.warehouseId,
+          quantity: nextQty,
+          unit: unit || existing.unit,
+          isLowStock: nextQty <= existing.minThreshold,
+        };
+      } else {
+        const minThreshold = Math.max(1, Math.floor(qty / 2) || 1);
+        invAll = [
+          {
+            id: `inv_${nowTs}_${idx}`,
+            homeId,
+            warehouseId: targetWh?.id,
+            title: cleanTitle,
+            category: catLabels[entry.category] || 'مواد غذایی و خواربار',
+            quantity: qty,
+            minThreshold,
+            unit,
+            location: targetWh?.name || 'انبارک خانه',
+            isLowStock: qty <= minThreshold,
+          },
+          ...invAll,
+        ];
+      }
+    }
+  });
+
+  setStored(STORAGE_KEYS.SHOPPING, [...newShopItems, ...shopAll]);
+  if (options.addToInventory) {
+    setStored(STORAGE_KEYS.INVENTORY, invAll);
+  }
+
+  if (options.recordExpenseTransaction && totalAmount > 0) {
+    const trxAll = getStored<FinancialTransaction[]>(
+      STORAGE_KEYS.TRANSACTIONS,
+      INITIAL_FINANCIAL_TRANSACTIONS
+    );
+    const storeSuffix = options.storeName?.trim() ? ` (${options.storeName.trim()})` : '';
+    const newTrx: FinancialTransaction = {
+      id: `trx_${nowTs}`,
+      homeId,
+      type: 'expense',
+      category: 'groceries',
+      title: `خرید اسکن‌شده${storeSuffix} (${entries.length} قلم کالا)`,
+      amount: totalAmount,
+      date: todayStr,
+      paymentMethod: 'card',
+      notes: entries.map((e) => `${e.title} (${e.quantity} ${e.unit})`).join('، '),
+    };
+    setStored(STORAGE_KEYS.TRANSACTIONS, [newTrx, ...trxAll]);
+  }
+
+  return { count: entries.length, totalAmount };
+};
+
+export const deleteShoppingItem = (id: string) => {
+  const all = getStored<ShoppingItem[]>(STORAGE_KEYS.SHOPPING, INITIAL_SHOPPING_ITEMS).filter(
+    (s) => s.id !== id
+  );
+  setStored(STORAGE_KEYS.SHOPPING, all);
+};
+
+export const getInventoryByHome = (homeId: string): InventoryItem[] => {
+  const all = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS);
+  return all.filter((i) => i.homeId === homeId);
+};
+
+export const addInventoryItem = (item: Omit<InventoryItem, 'id'>): InventoryItem => {
+  const all = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS);
+  const newItem: InventoryItem = { ...item, id: `inv_${Date.now()}` };
+  setStored(STORAGE_KEYS.INVENTORY, [newItem, ...all]);
+  return newItem;
+};
+
+export const updateInventoryItem = (updated: InventoryItem) => {
+  const all = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS).map((inv) =>
+    inv.id === updated.id
+      ? { ...updated, isLowStock: updated.quantity <= updated.minThreshold }
+      : inv
+  );
+  setStored(STORAGE_KEYS.INVENTORY, all);
+};
+
+export const updateInventoryQuantity = (id: string, delta: number) => {
+  const all = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS).map((inv) => {
+    if (inv.id === id) {
+      const newQty = Math.max(0, inv.quantity + delta);
+      return {
+        ...inv,
+        quantity: newQty,
+        isLowStock: newQty <= inv.minThreshold,
+      };
+    }
+    return inv;
+  });
+  setStored(STORAGE_KEYS.INVENTORY, all);
+};
+
+export const deleteInventoryItem = (id: string) => {
+  const all = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS).filter(
+    (i) => i.id !== id
+  );
+  setStored(STORAGE_KEYS.INVENTORY, all);
+};
+
+/* --- WAREHOUSES (MULTIPLE STORAGES PER HOME) --- */
+export const getWarehousesByHome = (homeId: string): Warehouse[] => {
+  const all = getStored<Warehouse[]>(STORAGE_KEYS.WAREHOUSES, []);
+  return all.filter((w) => w.homeId === homeId);
+};
+
+export const addWarehouse = (
+  homeId: string,
+  name: string,
+  description?: string
+): Warehouse => {
+  const all = getStored<Warehouse[]>(STORAGE_KEYS.WAREHOUSES, []);
+  const newWh: Warehouse = {
+    id: `wh_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    homeId,
+    name: name.trim(),
+    description: description?.trim() || undefined,
+  };
+  setStored(STORAGE_KEYS.WAREHOUSES, [...all, newWh]);
+  return newWh;
+};
+
+export const updateWarehouse = (updated: Warehouse) => {
+  const all = getStored<Warehouse[]>(STORAGE_KEYS.WAREHOUSES, []).map((w) =>
+    w.id === updated.id ? updated : w
+  );
+  setStored(STORAGE_KEYS.WAREHOUSES, all);
+};
+
+export const deleteWarehouse = (warehouseId: string) => {
+  const all = getStored<Warehouse[]>(STORAGE_KEYS.WAREHOUSES, []).filter(
+    (w) => w.id !== warehouseId
+  );
+  setStored(STORAGE_KEYS.WAREHOUSES, all);
+  const invAll = getStored<InventoryItem[]>(STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY_ITEMS).map(
+    (inv) => (inv.warehouseId === warehouseId ? { ...inv, warehouseId: undefined } : inv)
+  );
+  setStored(STORAGE_KEYS.INVENTORY, invAll);
+};
+
+/* --- SERVICES & BILLS --- */
+export const getUtilitiesByHome = (homeId: string): UtilityService[] => {
+  const all = getStored<UtilityService[]>(STORAGE_KEYS.UTILITIES, INITIAL_UTILITY_SERVICES);
+  return all.filter((u) => u.homeId === homeId);
+};
+
+export const addUtilityService = (service: Omit<UtilityService, 'id'>): UtilityService => {
+  const all = getStored<UtilityService[]>(STORAGE_KEYS.UTILITIES, INITIAL_UTILITY_SERVICES);
+  const newService: UtilityService = { ...service, id: `util_${Date.now()}` };
+  setStored(STORAGE_KEYS.UTILITIES, [newService, ...all]);
+  return newService;
+};
+
+export const updateUtilityService = (updated: UtilityService) => {
+  const all = getStored<UtilityService[]>(STORAGE_KEYS.UTILITIES, INITIAL_UTILITY_SERVICES).map((u) =>
+    u.id === updated.id ? updated : u
+  );
+  setStored(STORAGE_KEYS.UTILITIES, all);
+};
+
+export const toggleUtilityPayment = (
+  id: string,
+  receiptInfo?: { receiptNumber?: string; receiptImage?: string }
+) => {
+  const all = getStored<UtilityService[]>(STORAGE_KEYS.UTILITIES, INITIAL_UTILITY_SERVICES).map((u) => {
+    if (u.id === id) {
+      const isNowPaid = u.paymentStatus !== 'paid';
+      return {
+        ...u,
+        paymentStatus: isNowPaid ? 'paid' : 'unpaid',
+        paidAt: isNowPaid ? getTodayPersian().str : undefined,
+        receiptNumber: isNowPaid ? (receiptInfo?.receiptNumber ?? u.receiptNumber) : u.receiptNumber,
+        receiptImage: isNowPaid ? (receiptInfo?.receiptImage ?? u.receiptImage) : u.receiptImage,
+      };
+    }
+    return u;
+  });
+  setStored(STORAGE_KEYS.UTILITIES, all);
+};
+
+export const deleteUtilityService = (id: string) => {
+  const all = getStored<UtilityService[]>(STORAGE_KEYS.UTILITIES, INITIAL_UTILITY_SERVICES).filter(
+    (u) => u.id !== id
+  );
+  setStored(STORAGE_KEYS.UTILITIES, all);
+};
+
+/* --- TASKS --- */
+export const getTasksByHome = (homeId: string): TaskItem[] => {
+  const all = getStored<TaskItem[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
+  return all.filter((t) => t.homeId === homeId);
+};
+
+export interface BrowserNotifPermissionResult {
+  permission: NotificationPermission | 'unsupported';
+  isEmbeddedFrame: boolean;
+  ok: boolean;
+  messageFa: string;
+  messageEn: string;
+}
+
+export const isEmbeddedIframe = (): boolean => {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+};
+
+export const triggerBrowserNotification = async (
+  title: string,
+  body: string,
+  tagOrOptions?: string | { tag?: string; data?: Record<string, unknown> }
+) => {
+  try {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    const tag = typeof tagOrOptions === 'string' ? tagOrOptions : tagOrOptions?.tag;
+    const data = typeof tagOrOptions === 'object' ? tagOrOptions?.data : undefined;
+
+    // 1) Prefer Service Worker showNotification — works reliably even when tab is in background!
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg =
+          (await navigator.serviceWorker.getRegistration()) ||
+          (await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1200)),
+          ]));
+        if (reg && 'showNotification' in reg) {
+          await reg.showNotification(title, {
+            body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+            dir: 'rtl',
+            lang: 'fa-IR',
+            tag: tag || undefined,
+            data: data || {},
+          });
+          return;
+        }
+      } catch {
+        // Fall through to standard Notification constructor
+      }
+    }
+
+    // 2) Fallback: Direct Notification API
+    const notif = new Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      dir: 'rtl',
+      lang: 'fa-IR',
+      tag: tag || undefined,
+      data: data || {},
+    });
+    notif.onclick = () => {
+      try {
+        window.focus();
+        if (data?.module) {
+          window.dispatchEvent(new CustomEvent('homeyar:navigate-from-notif', { detail: data }));
+        }
+        notif.close();
+      } catch {
+        // Ignore focus errors
+      }
+    };
+  } catch {
+    // Silent fallback when browser blocks Notification API in restricted frame
+  }
+};
+
+export const requestBrowserNotificationPermission = async (): Promise<BrowserNotifPermissionResult> => {
+  const embedded = isEmbeddedIframe();
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return {
+      permission: 'unsupported',
+      isEmbeddedFrame: embedded,
+      ok: false,
+      messageFa: 'این مرورگر از API اعلان دسکتاپ پشتیبانی نمی‌کند.',
+      messageEn: 'This browser does not support desktop notifications.',
+    };
+  }
+
+  try {
+    const res = await Notification.requestPermission();
+    if (res === 'granted') {
+      void triggerBrowserNotification(
+        'اعلان‌های دسکتاپ خانه‌یار فعال شد ✓',
+        'از این پس هنگام ثبت وظیفه یا خرید جدید برای شما، حتی در پس‌زمینه اعلان سیستمی دریافت می‌کنید.',
+        { tag: 'homeyar_notif_enabled', data: { module: 'dashboard' } }
+      );
+      return {
+        permission: 'granted',
+        isEmbeddedFrame: embedded,
+        ok: true,
+        messageFa: 'اعلان‌های دسکتاپ مرورگر با موفقیت فعال شد.',
+        messageEn: 'Browser desktop notifications enabled.',
+      };
+    }
+
+    if (embedded) {
+      return {
+        permission: res,
+        isEmbeddedFrame: true,
+        ok: false,
+        messageFa:
+          'مرورگر در حالت پیش‌نمایش داخلی (iframe) اجازه اعلان سیستمی نمی‌دهد؛ برای فعال‌سازی اعلان دسکتاپ، برنامه را در تب مستقل باز کنید.',
+        messageEn:
+          'Browser blocks notification prompts inside embedded preview frames. Open the app in a standalone tab to enable desktop alerts.',
+      };
+    }
+
+    return {
+      permission: res,
+      isEmbeddedFrame: false,
+      ok: false,
+      messageFa:
+        'دسترسی اعلان در مرورگر مسدود است؛ روی آیکون قفل یا تنظیمات کنار آدرس مرورگر کلیک کرده و Notifications را روی Allow قرار دهید.',
+      messageEn:
+        'Notifications are blocked in browser site settings. Click the lock/tune icon next to the URL and allow Notifications.',
+    };
+  } catch {
+    return {
+      permission: Notification.permission,
+      isEmbeddedFrame: embedded,
+      ok: false,
+      messageFa: embedded
+        ? 'در پیش‌نمایش داخلی مرورگر امکان نمایش اعلان دسکتاپ نیست؛ برنامه را در تب مستقل باز کنید.'
+        : 'درخواست مجوز اعلان مرورگر با خطا مواجه شد.',
+      messageEn: embedded
+        ? 'Notification permission unavailable inside iframe; open in standalone tab.'
+        : 'Failed to request browser notification permission.',
+    };
+  }
+};
+
+export const addTask = (task: Omit<TaskItem, 'id'>): TaskItem => {
+  const all = getStored<TaskItem[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
+  const newTask: TaskItem = { ...task, id: `task_${Date.now()}` };
+  setStored(STORAGE_KEYS.TASKS, [newTask, ...all]);
+
+  const isAllMembers = task.assignedToMemberId === 'all' || !task.assignedToMemberId;
+
+  if (isAllMembers) {
+    addNotification({
+      homeId: task.homeId,
+      title: 'وظیفه جدید برای همه اعضای خانواده',
+      message: `وظیفه «${task.title}» با مهلت ${task.dueDate} برای همه اعضای خانواده ثبت شد.`,
+      targetMemberId: 'all',
+      targetMemberName: 'همه اعضای خانواده',
+      targetModule: 'tasks',
+      targetItemId: newTask.id,
+      type: 'task_assigned',
+    });
+  } else {
+    addNotification({
+      homeId: task.homeId,
+      title: `وظیفه جدید برای ${task.assignedToMemberName}`,
+      message: `وظیفه «${task.title}» با مهلت ${task.dueDate} به شما واگذار شد.`,
+      targetMemberId: task.assignedToMemberId,
+      targetMemberName: task.assignedToMemberName,
+      targetModule: 'tasks',
+      targetItemId: newTask.id,
+      type: 'task_assigned',
+    });
+  }
+
+  return newTask;
+};
+
+export const toggleTaskCompleted = (id: string) => {
+  let completedTaskTitle = '';
+  let completedMemberName = '';
+  let taskHomeId = '';
+  let justCompleted = false;
+
+  const all = getStored<TaskItem[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS).map((task) => {
+    if (task.id === id) {
+      const next = !task.isCompleted;
+      if (next) {
+        completedTaskTitle = task.title;
+        completedMemberName = task.assignedToMemberName;
+        taskHomeId = task.homeId;
+        justCompleted = true;
+      }
+      return {
+        ...task,
+        isCompleted: next,
+        completedAt: next ? getTodayPersian().str : undefined,
+      };
+    }
+    return task;
+  });
+  setStored(STORAGE_KEYS.TASKS, all);
+
+  if (justCompleted && completedTaskTitle) {
+    const members = getMembersByHome(taskHomeId);
+    const managers = members
+      .filter((m) => m.role === 'owner' || m.role === 'admin')
+      .map((m) => m.name);
+    const managerLabel = managers.length > 0 ? managers.join('، ') : 'مدیر خانه';
+
+    addNotification({
+      homeId: taskHomeId,
+      title: `اعلان به مدیر: تکمیل وظیفه «${completedTaskTitle}»`,
+      message: `وظیفه «${completedTaskTitle}» توسط ${completedMemberName} انجام و تکمیل شد. (اطلاع‌رسانی به مدیر: ${managerLabel})`,
+      targetMemberName: managerLabel,
+      targetModule: 'tasks',
+      targetItemId: id,
+      type: 'task_completed',
+    });
+  }
+};
+
+export const updateTask = (updated: TaskItem) => {
+  const existingList = getStored<TaskItem[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS);
+  const previous = existingList.find((t) => t.id === updated.id);
+  const all = existingList.map((t) => (t.id === updated.id ? updated : t));
+  setStored(STORAGE_KEYS.TASKS, all);
+
+  if (
+    previous &&
+    !updated.isCompleted &&
+    (previous.assignedToMemberId !== updated.assignedToMemberId ||
+      previous.assignedToMemberName !== updated.assignedToMemberName)
+  ) {
+    const isAllMembers = updated.assignedToMemberId === 'all' || !updated.assignedToMemberId;
+    addNotification({
+      homeId: updated.homeId,
+      title: isAllMembers
+        ? 'واگذاری وظیفه به همه اعضای خانواده'
+        : `واگذاری وظیفه به ${updated.assignedToMemberName}`,
+      message: `وظیفه «${updated.title}» با مهلت ${updated.dueDate} به ${
+        isAllMembers ? 'همه اعضای خانواده' : 'شما'
+      } واگذار شد.`,
+      targetMemberId: isAllMembers ? 'all' : updated.assignedToMemberId,
+      targetMemberName: isAllMembers ? 'همه اعضای خانواده' : updated.assignedToMemberName,
+      targetModule: 'tasks',
+      targetItemId: updated.id,
+      type: 'task_assigned',
+    });
+  }
+};
+
+export const deleteTask = (id: string) => {
+  const all = getStored<TaskItem[]>(STORAGE_KEYS.TASKS, INITIAL_TASKS).filter((t) => t.id !== id);
+  setStored(STORAGE_KEYS.TASKS, all);
+};
+
+/* --- REMINDERS --- */
+export const getRemindersByHome = (homeId: string): ReminderItem[] => {
+  const all = getStored<ReminderItem[]>(STORAGE_KEYS.REMINDERS, INITIAL_REMINDERS);
+  return all.filter((r) => r.homeId === homeId && !r.isDismissed);
+};
+
+export const addReminder = (r: Omit<ReminderItem, 'id' | 'isDismissed'>): ReminderItem => {
+  const all = getStored<ReminderItem[]>(STORAGE_KEYS.REMINDERS, INITIAL_REMINDERS);
+  const newRem: ReminderItem = { ...r, id: `rem_${Date.now()}`, isDismissed: false };
+  setStored(STORAGE_KEYS.REMINDERS, [newRem, ...all]);
+  return newRem;
+};
+
+export const dismissReminder = (id: string) => {
+  const all = getStored<ReminderItem[]>(STORAGE_KEYS.REMINDERS, INITIAL_REMINDERS).map((r) =>
+    r.id === id ? { ...r, isDismissed: true } : r
+  );
+  setStored(STORAGE_KEYS.REMINDERS, all);
+};
+
+/* --- CALENDAR NOTES (یادداشت‌های تقویم و رویدادها) --- */
+export const getCalendarNotesByHome = (homeId: string): CalendarNote[] => {
+  const all = getStored<CalendarNote[]>(STORAGE_KEYS.CALENDAR_NOTES, []);
+  return all.filter((n) => n.homeId === homeId);
+};
+
+export const addCalendarNote = (
+  note: Omit<CalendarNote, 'id' | 'createdAt' | 'authorName'> & { authorName?: string }
+): CalendarNote => {
+  const all = getStored<CalendarNote[]>(STORAGE_KEYS.CALENDAR_NOTES, []);
+  const currentUser = getAuthSession();
+  const newNote: CalendarNote = {
+    id: `cnote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    homeId: note.homeId,
+    date: note.date,
+    eventId: note.eventId || undefined,
+    eventTitle: note.eventTitle || undefined,
+    note: note.note.trim(),
+    authorName: note.authorName || currentUser?.name || 'عضو خانواده',
+    createdAt: new Date().toISOString(),
+  };
+  setStored(STORAGE_KEYS.CALENDAR_NOTES, [newNote, ...all]);
+  return newNote;
+};
+
+export const deleteCalendarNote = (id: string) => {
+  const all = getStored<CalendarNote[]>(STORAGE_KEYS.CALENDAR_NOTES, []).filter((n) => n.id !== id);
+  setStored(STORAGE_KEYS.CALENDAR_NOTES, all);
+};
+
+export const REMINDER_TYPE_TO_MODULE: Record<ReminderItem['type'], NavigationModule> = {
+  bill: 'services',
+  maintenance: 'maintenance',
+  warranty: 'assets',
+  document: 'documents',
+  shopping: 'shopping',
+  task: 'tasks',
+  installment: 'installments',
+  vehicle: 'vehicles',
+};
+
+export const syncReminderToTargetModule = (
+  reminder: Omit<ReminderItem, 'id' | 'isDismissed'>,
+  options?: { amount?: number; vehicleId?: string }
+): { targetModule: NavigationModule; syncedLabel?: string } => {
+  const target: NavigationModule =
+    reminder.targetModule || REMINDER_TYPE_TO_MODULE[reminder.type] || 'tasks';
+  const todayStr = getTodayPersian().str;
+  const amount = Math.max(0, Math.round(options?.amount || 0));
+
+  switch (target) {
+    case 'tasks': {
+      addTask({
+        homeId: reminder.homeId,
+        title: reminder.title,
+        assignedToMemberId: 'all',
+        assignedToMemberName: 'همه اعضای خانواده',
+        priority: reminder.urgency === 'urgent' ? 'urgent' : 'normal',
+        dueDate: reminder.dueDate || todayStr,
+        isCompleted: false,
+        category: 'یادآوری و پیگیری',
+      });
+      return { targetModule: 'tasks', syncedLabel: 'وظایف خانه' };
+    }
+    case 'shopping': {
+      addShoppingItem({
+        homeId: reminder.homeId,
+        title: reminder.title,
+        category: 'other',
+        quantity: 1,
+        unit: 'عدد',
+        estimatedPrice: amount,
+        isPurchased: false,
+        priority: reminder.urgency === 'urgent' ? 'urgent' : 'normal',
+      });
+      return { targetModule: 'shopping', syncedLabel: 'لیست خرید' };
+    }
+    case 'services': {
+      addUtilityService({
+        homeId: reminder.homeId,
+        serviceType: 'electricity',
+        title: reminder.title,
+        billingId: '-',
+        paymentId: '-',
+        provider: reminder.description?.trim() || 'قبض / خدمت خانه',
+        period: reminder.dueDate || todayStr,
+        billAmount: amount,
+        dueDate: reminder.dueDate || todayStr,
+        paymentStatus: 'unpaid',
+      });
+      return { targetModule: 'services', syncedLabel: 'قبوض و خدمات' };
+    }
+    case 'maintenance': {
+      addMaintenanceIssue({
+        homeId: reminder.homeId,
+        title: reminder.title,
+        description: reminder.description || 'ثبت‌شده از بخش یادآورها و هشدارها',
+        priority: reminder.urgency === 'urgent' ? 'urgent' : 'normal',
+        status: 'reported',
+        reportedDate: todayStr,
+        scheduledDate: reminder.dueDate || todayStr,
+        cost: amount > 0 ? amount : undefined,
+      });
+      return { targetModule: 'maintenance', syncedLabel: 'تعمیرات و نگهداری' };
+    }
+    case 'documents': {
+      addDocument({
+        homeId: reminder.homeId,
+        title: reminder.title,
+        category: reminder.type === 'warranty' ? 'warranty' : 'other',
+        uploadDate: todayStr,
+        expiryDate: reminder.dueDate || todayStr,
+        fileSize: '-',
+        notes: reminder.description || 'ثبت‌شده از بخش یادآورها',
+      });
+      return { targetModule: 'documents', syncedLabel: 'اسناد و گارانتی‌ها' };
+    }
+    case 'assets': {
+      addAsset({
+        homeId: reminder.homeId,
+        name: reminder.title,
+        category: 'general',
+        room: 'عمومی',
+        brand: '',
+        model: '',
+        serialNumber: '',
+        purchaseDate: todayStr,
+        purchasePrice: amount,
+        warrantyExpiryDate: reminder.dueDate || todayStr,
+        status: 'active',
+        image: '',
+        notes: reminder.description || 'ثبت‌شده از بخش یادآورها',
+      });
+      return { targetModule: 'assets', syncedLabel: 'لوازم و دارایی‌ها' };
+    }
+    case 'installments': {
+      addInstallment({
+        homeId: reminder.homeId,
+        title: reminder.title,
+        category: 'other',
+        lenderName: reminder.description || '',
+        totalAmount: amount,
+        installmentAmount: amount,
+        totalInstallments: 1,
+        paidInstallments: 0,
+        startDate: todayStr,
+        nextDueDate: reminder.dueDate || todayStr,
+        autoRecordExpense: true,
+        status: 'active',
+        notes: reminder.description || 'ثبت‌شده از بخش یادآورها',
+      });
+      return { targetModule: 'installments', syncedLabel: 'اقساط و تعهدات' };
+    }
+    case 'vehicles': {
+      const vehicles = getVehiclesByHome(reminder.homeId);
+      const targetVehicle =
+        vehicles.find((v) => v.id === options?.vehicleId) || vehicles[0];
+      if (targetVehicle) {
+        addVehicleLog({
+          homeId: reminder.homeId,
+          vehicleId: targetVehicle.id,
+          vehicleName: targetVehicle.name,
+          mainGroup: 'periodic_service',
+          category: 'other',
+          title: reminder.title,
+          date: todayStr,
+          nextDueDate: reminder.dueDate || todayStr,
+          cost: amount,
+          recordAsExpense: false,
+          notes: reminder.description || 'ثبت‌شده از بخش یادآورها',
+        });
+        return { targetModule: 'vehicles', syncedLabel: `خودرو (${targetVehicle.name})` };
+      }
+      return { targetModule: 'vehicles' };
+    }
+    default:
+      return { targetModule: target };
+  }
+};
+
+/* --- INSTALLMENTS (اقساط) --- */
+export const getInstallmentsByHome = (homeId: string): InstallmentPlan[] => {
+  const all = getStored<InstallmentPlan[]>(STORAGE_KEYS.INSTALLMENTS, INITIAL_INSTALLMENTS);
+  return all.filter((i) => i.homeId === homeId);
+};
+
+export const addInstallment = (plan: Omit<InstallmentPlan, 'id'>): InstallmentPlan => {
+  const all = getStored<InstallmentPlan[]>(STORAGE_KEYS.INSTALLMENTS, INITIAL_INSTALLMENTS);
+  const newPlan: InstallmentPlan = { ...plan, id: `inst_${Date.now()}` };
+  setStored(STORAGE_KEYS.INSTALLMENTS, [newPlan, ...all]);
+  return newPlan;
+};
+
+export const updateInstallment = (updated: InstallmentPlan) => {
+  const all = getStored<InstallmentPlan[]>(STORAGE_KEYS.INSTALLMENTS, INITIAL_INSTALLMENTS).map((i) =>
+    i.id === updated.id ? updated : i
+  );
+  setStored(STORAGE_KEYS.INSTALLMENTS, all);
+};
+
+export const deleteInstallment = (id: string) => {
+  const all = getStored<InstallmentPlan[]>(STORAGE_KEYS.INSTALLMENTS, INITIAL_INSTALLMENTS).filter(
+    (i) => i.id !== id
+  );
+  setStored(STORAGE_KEYS.INSTALLMENTS, all);
+};
+
+export const recordInstallmentPayment = (
+  installmentId: string,
+  options?: { paidAmount?: number; paidByMemberName?: string }
+): InstallmentPlan | null => {
+  const all = getStored<InstallmentPlan[]>(STORAGE_KEYS.INSTALLMENTS, INITIAL_INSTALLMENTS);
+  const target = all.find((i) => i.id === installmentId);
+  if (!target) return null;
+
+  const todayStr = getTodayPersian().str;
+  const nextPaidCount = Math.min(target.totalInstallments, target.paidInstallments + 1);
+  const isNowCompleted = nextPaidCount >= target.totalInstallments;
+  const targetDueIndex = isNowCompleted
+    ? Math.max(0, target.totalInstallments - 1)
+    : nextPaidCount;
+  const nextDue = target.startDate
+    ? addPersianMonths(target.startDate, targetDueIndex)
+    : isNowCompleted
+      ? target.nextDueDate
+      : addPersianMonths(target.nextDueDate || todayStr, 1);
+
+  const updated: InstallmentPlan = {
+    ...target,
+    paidInstallments: nextPaidCount,
+    lastPaidDate: todayStr,
+    nextDueDate: nextDue,
+    status: isNowCompleted ? 'completed' : 'active',
+  };
+
+  setStored(
+    STORAGE_KEYS.INSTALLMENTS,
+    all.map((i) => (i.id === installmentId ? updated : i))
+  );
+
+  const amountPaid = Math.max(0, Math.round(options?.paidAmount ?? target.installmentAmount ?? 0));
+  if (target.autoRecordExpense && amountPaid > 0) {
+    const trxAll = getStored<FinancialTransaction[]>(
+      STORAGE_KEYS.TRANSACTIONS,
+      INITIAL_FINANCIAL_TRANSACTIONS
+    );
+    const newTrx: FinancialTransaction = {
+      id: `trx_inst_${Date.now()}`,
+      homeId: target.homeId,
+      type: 'expense',
+      category: 'taxes_insurance',
+      title: `پرداخت قسط (${nextPaidCount}/${target.totalInstallments}): ${target.title}`,
+      amount: amountPaid,
+      date: todayStr,
+      paidByMemberName: options?.paidByMemberName,
+      paymentMethod: 'transfer',
+      notes: target.lenderName
+        ? `پرداخت قسط به ${target.lenderName}`
+        : 'ثبت خودکار از بخش مدیریت اقساط',
+    };
+    setStored(STORAGE_KEYS.TRANSACTIONS, [newTrx, ...trxAll]);
+  }
+
+  return updated;
+};
+
+/* --- VEHICLES & SERVICE LOGS (خودرو) --- */
+export const getVehiclesByHome = (homeId: string): Vehicle[] => {
+  const all = getStored<Vehicle[]>(STORAGE_KEYS.VEHICLES, INITIAL_VEHICLES);
+  return all.filter((v) => v.homeId === homeId);
+};
+
+export const addVehicle = (vehicle: Omit<Vehicle, 'id'>): Vehicle => {
+  const all = getStored<Vehicle[]>(STORAGE_KEYS.VEHICLES, INITIAL_VEHICLES);
+  const newVehicle: Vehicle = { ...vehicle, id: `veh_${Date.now()}` };
+  setStored(STORAGE_KEYS.VEHICLES, [newVehicle, ...all]);
+  return newVehicle;
+};
+
+export const updateVehicle = (updated: Vehicle) => {
+  const all = getStored<Vehicle[]>(STORAGE_KEYS.VEHICLES, INITIAL_VEHICLES).map((v) =>
+    v.id === updated.id ? updated : v
+  );
+  setStored(STORAGE_KEYS.VEHICLES, all);
+};
+
+export const deleteVehicle = (vehicleId: string) => {
+  const all = getStored<Vehicle[]>(STORAGE_KEYS.VEHICLES, INITIAL_VEHICLES).filter(
+    (v) => v.id !== vehicleId
+  );
+  setStored(STORAGE_KEYS.VEHICLES, all);
+  const logs = getStored<VehicleServiceLog[]>(
+    STORAGE_KEYS.VEHICLE_LOGS,
+    INITIAL_VEHICLE_LOGS
+  ).filter((l) => l.vehicleId !== vehicleId);
+  setStored(STORAGE_KEYS.VEHICLE_LOGS, logs);
+};
+
+export const getVehicleLogsByHome = (homeId: string): VehicleServiceLog[] => {
+  const all = getStored<VehicleServiceLog[]>(STORAGE_KEYS.VEHICLE_LOGS, INITIAL_VEHICLE_LOGS);
+  return all.filter((l) => l.homeId === homeId);
+};
+
+export const addVehicleLog = (log: Omit<VehicleServiceLog, 'id'>): VehicleServiceLog => {
+  const all = getStored<VehicleServiceLog[]>(STORAGE_KEYS.VEHICLE_LOGS, INITIAL_VEHICLE_LOGS);
+  const newLog: VehicleServiceLog = { ...log, id: `vlog_${Date.now()}` };
+  setStored(STORAGE_KEYS.VEHICLE_LOGS, [newLog, ...all]);
+
+  // Update vehicle mileage / expiry / next oil change dates if provided
+  const vehicles = getStored<Vehicle[]>(STORAGE_KEYS.VEHICLES, INITIAL_VEHICLES);
+  const targetVeh = vehicles.find((v) => v.id === log.vehicleId);
+  if (targetVeh) {
+    const patched: Vehicle = {
+      ...targetVeh,
+      currentMileageKm:
+        log.mileageKm && log.mileageKm > targetVeh.currentMileageKm
+          ? log.mileageKm
+          : targetVeh.currentMileageKm,
+      nextOilChangeKm:
+        log.category === 'engine_oil' && log.nextDueMileageKm
+          ? log.nextDueMileageKm
+          : targetVeh.nextOilChangeKm,
+      nextServiceDate:
+        log.mainGroup === 'periodic_service' && log.nextDueDate
+          ? log.nextDueDate
+          : targetVeh.nextServiceDate,
+      thirdPartyInsuranceExpiry:
+        log.category === 'third_party_insurance' && log.nextDueDate
+          ? log.nextDueDate
+          : targetVeh.thirdPartyInsuranceExpiry,
+      bodyInsuranceExpiry:
+        log.category === 'body_insurance' && log.nextDueDate
+          ? log.nextDueDate
+          : targetVeh.bodyInsuranceExpiry,
+      technicalInspectionExpiry:
+        log.category === 'technical_inspection' && log.nextDueDate
+          ? log.nextDueDate
+          : targetVeh.technicalInspectionExpiry,
+    };
+    setStored(
+      STORAGE_KEYS.VEHICLES,
+      vehicles.map((v) => (v.id === targetVeh.id ? patched : v))
+    );
+  }
+
+  if (log.recordAsExpense && log.cost > 0) {
+    const trxAll = getStored<FinancialTransaction[]>(
+      STORAGE_KEYS.TRANSACTIONS,
+      INITIAL_FINANCIAL_TRANSACTIONS
+    );
+    const txCat: FinancialTransaction['category'] =
+      log.mainGroup === 'insurance_legal'
+        ? 'taxes_insurance'
+        : log.mainGroup === 'periodic_service' || log.mainGroup === 'repair_parts'
+          ? 'maintenance'
+          : 'other';
+    const newTrx: FinancialTransaction = {
+      id: `trx_veh_${Date.now()}`,
+      homeId: log.homeId,
+      type: 'expense',
+      category: txCat,
+      title: `خودرو (${log.vehicleName}): ${log.title}`,
+      amount: Math.max(0, Math.round(log.cost)),
+      date: log.date || getTodayPersian().str,
+      paymentMethod: 'card',
+      notes: log.serviceCenterName
+        ? `مرکز سرویس: ${log.serviceCenterName}${log.notes ? ` — ${log.notes}` : ''}`
+        : log.notes || 'ثبت خودکار از بخش مدیریت خودرو',
+    };
+    setStored(STORAGE_KEYS.TRANSACTIONS, [newTrx, ...trxAll]);
+  }
+
+  return newLog;
+};
+
+export const deleteVehicleLog = (logId: string) => {
+  const all = getStored<VehicleServiceLog[]>(
+    STORAGE_KEYS.VEHICLE_LOGS,
+    INITIAL_VEHICLE_LOGS
+  ).filter((l) => l.id !== logId);
+  setStored(STORAGE_KEYS.VEHICLE_LOGS, all);
+};
+
+/* --- INITIAL EXTENDED CONSTANTS --- */
+export const INITIAL_BANK_CARDS: BankCard[] = [];
+
+export const DEFAULT_TASK_CATEGORIES: string[] = [
+  'نظافت و تمیزکاری',
+  'تعمیرات و تأسیسات',
+  'خرید و سوپرمارکت',
+  'باغبانی و گیاهان',
+  'قبوض و امور اداری',
+  'متفرقه و روزمره',
+];
+
+export const DEFAULT_ROOMS: string[] = [
+  'آشپزخانه',
+  'پذیرایی و نشیمن',
+  'اتاق خواب مستر',
+  'اتاق خواب کودک',
+  'لاندری و شستشو',
+  'بالکن و تراس',
+  'پارکینگ و انباری',
+  'موتورخانه محوطه استخر',
+];
+
+export const DEFAULT_SERVICE_TYPES: CustomServiceType[] = [
+  { id: 'electricity', homeId: 'all', label: 'برق', iconName: 'zap', colorClass: 'text-amber-500 bg-amber-50' },
+  { id: 'water', homeId: 'all', label: 'آب و فاضلاب', iconName: 'droplet', colorClass: 'text-blue-500 bg-blue-50' },
+  { id: 'gas', homeId: 'all', label: 'گاز طبیعی', iconName: 'flame', colorClass: 'text-rose-500 bg-rose-50' },
+  { id: 'internet', homeId: 'all', label: 'اینترنت و شبکه', iconName: 'wifi', colorClass: 'text-indigo-500 bg-indigo-50' },
+  { id: 'building_charge', homeId: 'all', label: 'شارژ ساختمان', iconName: 'building', colorClass: 'text-emerald-500 bg-emerald-50' },
+  { id: 'waste_cleaning', homeId: 'all', label: 'عوارض و خدمات', iconName: 'shield', colorClass: 'text-stone-500 bg-stone-50' },
+];
+
+export const DEFAULT_BANK_NAMES: string[] = [
+  'بانک ملی ایران',
+  'بانک ملت',
+  'بانک صادرات ایران',
+  'بانک تجارت',
+  'بانک سپه',
+  'بانک سامان',
+  'بانک پاسارگاد',
+  'بانک پارسیان',
+  'بلو بانک (سامان)',
+  'بانک اقتصاد نوین',
+  'بانک شهر',
+  'بانک آینده',
+  'بانک رفاه کارگران',
+  'بانک مسکن',
+  'بانک کشاورزی',
+];
+
+export const getBankNames = (): string[] => {
+  return getStored<string[]>(STORAGE_KEYS.BANK_NAMES, DEFAULT_BANK_NAMES);
+};
+
+export const addBankName = (bankName: string) => {
+  const all = getBankNames();
+  const trimmed = bankName.trim();
+  if (trimmed && !all.includes(trimmed)) {
+    setStored(STORAGE_KEYS.BANK_NAMES, [...all, trimmed]);
+  }
+};
+
+export const deleteBankName = (bankName: string) => {
+  const all = getBankNames().filter((b) => b !== bankName);
+  setStored(STORAGE_KEYS.BANK_NAMES, all);
+};
+
+/* --- BANK CARDS CRUD --- */
+export const getBankCardsByHome = (homeId: string): BankCard[] => {
+  const all = getStored<BankCard[]>(STORAGE_KEYS.BANK_CARDS, INITIAL_BANK_CARDS);
+  return all.filter((c) => c.homeId === homeId);
+};
+
+export const addBankCard = (card: Omit<BankCard, 'id'>): BankCard => {
+  const all = getStored<BankCard[]>(STORAGE_KEYS.BANK_CARDS, INITIAL_BANK_CARDS);
+  const newCard: BankCard = { ...card, id: `card_${Date.now()}` };
+  setStored(STORAGE_KEYS.BANK_CARDS, [newCard, ...all]);
+  return newCard;
+};
+
+export const updateBankCard = (card: BankCard) => {
+  const all = getStored<BankCard[]>(STORAGE_KEYS.BANK_CARDS, INITIAL_BANK_CARDS).map((c) =>
+    c.id === card.id ? card : c
+  );
+  setStored(STORAGE_KEYS.BANK_CARDS, all);
+};
+
+export const deleteBankCard = (id: string) => {
+  const all = getStored<BankCard[]>(STORAGE_KEYS.BANK_CARDS, INITIAL_BANK_CARDS).filter(
+    (c) => c.id !== id
+  );
+  setStored(STORAGE_KEYS.BANK_CARDS, all);
+};
+
+/* --- TASK CATEGORIES CRUD --- */
+export const getTaskCategoriesByHome = (homeId: string): string[] => {
+  return getStored<string[]>(STORAGE_KEYS.TASK_CATEGORIES, DEFAULT_TASK_CATEGORIES);
+};
+
+export const addTaskCategory = (homeId: string, category: string) => {
+  const all = getTaskCategoriesByHome(homeId);
+  if (!all.includes(category)) {
+    const updated = [...all, category];
+    setStored(STORAGE_KEYS.TASK_CATEGORIES, updated);
+  }
+};
+
+export const deleteTaskCategory = (homeId: string, category: string) => {
+  const all = getTaskCategoriesByHome(homeId).filter((c) => c !== category);
+  setStored(STORAGE_KEYS.TASK_CATEGORIES, all);
+};
+
+/* --- ROOMS CRUD --- */
+export const getRoomsByHome = (homeId: string): string[] => {
+  return getStored<string[]>(STORAGE_KEYS.ROOMS, DEFAULT_ROOMS);
+};
+
+export const addRoom = (homeId: string, room: string) => {
+  const all = getRoomsByHome(homeId);
+  if (!all.includes(room)) {
+    const updated = [...all, room];
+    setStored(STORAGE_KEYS.ROOMS, updated);
+  }
+};
+
+export const deleteRoom = (homeId: string, room: string) => {
+  const all = getRoomsByHome(homeId).filter((r) => r !== room);
+  setStored(STORAGE_KEYS.ROOMS, all);
+};
+
+/* --- CUSTOM SERVICE TYPES CRUD --- */
+export const getServiceTypesByHome = (homeId: string): CustomServiceType[] => {
+  const all = getStored<CustomServiceType[]>(STORAGE_KEYS.SERVICE_TYPES, DEFAULT_SERVICE_TYPES);
+  return all.filter((s) => s.homeId === 'all' || s.homeId === homeId);
+};
+
+export const addServiceType = (service: Omit<CustomServiceType, 'id'>): CustomServiceType => {
+  const all = getStored<CustomServiceType[]>(STORAGE_KEYS.SERVICE_TYPES, DEFAULT_SERVICE_TYPES);
+  const newService: CustomServiceType = { ...service, id: `svc_type_${Date.now()}` };
+  setStored(STORAGE_KEYS.SERVICE_TYPES, [...all, newService]);
+  return newService;
+};
+
+export const deleteServiceType = (id: string) => {
+  const all = getStored<CustomServiceType[]>(STORAGE_KEYS.SERVICE_TYPES, DEFAULT_SERVICE_TYPES).filter(
+    (s) => s.id !== id
+  );
+  setStored(STORAGE_KEYS.SERVICE_TYPES, all);
+};
+
+/* --- IN-APP NOTIFICATIONS --- */
+export const getNotificationsByHome = (homeId: string): AppNotification[] => {
+  const all = getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
+  return all.filter((n) => n.homeId === homeId);
+};
+
+export const addNotification = (n: Omit<AppNotification, 'id' | 'timestamp'>) => {
+  const all = getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
+  const currentUser = getAuthSession();
+  const recentDuplicate = all.slice(0, 5).find((existing) => {
+    if (
+      existing.homeId !== n.homeId ||
+      existing.type !== n.type ||
+      existing.title !== n.title ||
+      existing.message !== n.message ||
+      (existing.targetMemberId || '') !== (n.targetMemberId || '')
+    ) {
+      return false;
+    }
+    const tsMatch = existing.id.match(/^notif_(\d+)/);
+    if (!tsMatch) return false;
+    return Date.now() - Number(tsMatch[1]) < 2000;
+  });
+  if (recentDuplicate) return recentDuplicate;
+
+  const newNotification: AppNotification = {
+    ...n,
+    senderName: n.senderName || currentUser?.name || 'سیستم خانه‌یار',
+    id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
+  };
+  setStored(STORAGE_KEYS.NOTIFICATIONS, [newNotification, ...all].slice(0, 50));
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('homeyar:notification', { detail: newNotification }));
+    } catch {
+      // Ignore
+    }
+    try {
+      if ('BroadcastChannel' in window) {
+        const ch = new BroadcastChannel('homeyar_notifications');
+        ch.postMessage(newNotification);
+        ch.close();
+      }
+    } catch {
+      // Ignore
+    }
+    try {
+      if (navigator.onLine !== false) {
+        void fetch('/api/notifications/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newNotification),
+        }).catch(() => {});
+      }
+    } catch {
+      // Ignore offline relay error
+    }
+  }
+
+  return newNotification;
+};
+
+export const ingestIncomingNotification = (incoming: AppNotification) => {
+  if (!incoming || !incoming.id || !incoming.homeId) return;
+  const all = getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
+  if (all.some((n) => n.id === incoming.id)) return;
+  setStored(STORAGE_KEYS.NOTIFICATIONS, [incoming, ...all].slice(0, 50));
+};
+
+export const clearNotifications = (homeId: string) => {
+  const all = getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []).filter(
+    (n) => n.homeId !== homeId
+  );
+  setStored(STORAGE_KEYS.NOTIFICATIONS, all);
+};
+
+/* --- PANEL THEME, MODE, NOTIFICATION SOUND & CATEGORY COLORS --- */
+export const getAppTheme = (): PanelTheme => {
+  const raw = getStored<string>(STORAGE_KEYS.THEME, 'homey_sage');
+  return normalizePanelTheme(raw);
+};
+
+export const setAppTheme = (theme: PanelTheme) => {
+  setStored(STORAGE_KEYS.THEME, normalizePanelTheme(theme));
+};
+
+export const getAppThemeMode = (): ThemeMode => {
+  const raw = getStored<string>(STORAGE_KEYS.THEME_MODE, '');
+  if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
+  const rawTheme = getStored<string>(STORAGE_KEYS.THEME, '');
+  if (rawTheme === 'midnight_dark' || rawTheme === 'midnight_luxury') return 'dark';
+  return normalizeThemeMode(raw);
+};
+
+export const setAppThemeMode = (mode: ThemeMode) => {
+  setStored(STORAGE_KEYS.THEME_MODE, normalizeThemeMode(mode));
+};
+
+export const getCustomThemeOverrides = (): CustomThemeOverrides => {
+  return getStored<CustomThemeOverrides>(STORAGE_KEYS.CUSTOM_THEME, {});
+};
+
+export const setCustomThemeOverrides = (overrides: CustomThemeOverrides) => {
+  setStored(STORAGE_KEYS.CUSTOM_THEME, overrides || {});
+};
+
+export const getNotificationSettings = (): NotificationSettings => {
+  const saved = getStored<Partial<NotificationSettings>>(STORAGE_KEYS.NOTIFICATION_SETTINGS, {});
+  return {
+    soundEnabled: saved.soundEnabled !== false,
+    tone:
+      saved.tone === 'bell' || saved.tone === 'soft' || saved.tone === 'none'
+        ? saved.tone
+        : 'chime',
+  };
+};
+
+export const setNotificationSettings = (settings: NotificationSettings) => {
+  setStored(STORAGE_KEYS.NOTIFICATION_SETTINGS, settings);
+};
+
+type CategoryColorMap = Record<string, Record<string, Record<string, string>>>;
+
+export const getCategoryColorsByHome = (
+  homeId: string,
+  scope: CategoryColorScope
+): Record<string, string> => {
+  const all = getStored<CategoryColorMap>(STORAGE_KEYS.CATEGORY_COLORS, {});
+  return all[homeId]?.[scope] || {};
+};
+
+export const setCategoryColor = (
+  homeId: string,
+  scope: CategoryColorScope,
+  categoryKey: string,
+  hexColor: string
+) => {
+  const all = getStored<CategoryColorMap>(STORAGE_KEYS.CATEGORY_COLORS, {});
+  const next: CategoryColorMap = {
+    ...all,
+    [homeId]: {
+      ...(all[homeId] || {}),
+      [scope]: {
+        ...(all[homeId]?.[scope] || {}),
+        [categoryKey]: hexColor,
+      },
+    },
+  };
+  setStored(STORAGE_KEYS.CATEGORY_COLORS, next);
+};
+
+/* --- LANGUAGE PREFERENCE (Persian 'fa' & English 'en' ONLY) --- */
+export const getAppLanguage = (): AppLanguage => {
+  const raw = getStored<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');
+  return raw === 'en' ? 'en' : 'fa';
+};
+
+export const setAppLanguage = (language: AppLanguage) => {
+  const safe: AppLanguage = language === 'en' ? 'en' : 'fa';
+  setStored(STORAGE_KEYS.LANGUAGE, safe);
+  const session = getAuthSession();
+  if (session) {
+    setStored(STORAGE_KEYS.AUTH_SESSION, { ...session, language: safe });
+    const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+    setStored(
+      STORAGE_KEYS.USERS,
+      users.map((u) => (u.id === session.userId ? { ...u, language: safe } : u))
+    );
+  }
+};
+
+/* --- FIRST-TIME ONBOARDING TUTORIAL PREFERENCE --- */
+export const isOnboardingDismissed = (userId?: string): boolean => {
+  const map = getStored<Record<string, boolean>>(STORAGE_KEYS.ONBOARDING_DISMISSED, {});
+  const key = userId && userId.trim() ? userId.trim() : 'default';
+  return Boolean(map[key]);
+};
+
+export const setOnboardingDismissed = (userId: string | undefined, dismissed: boolean) => {
+  const map = getStored<Record<string, boolean>>(STORAGE_KEYS.ONBOARDING_DISMISSED, {});
+  const key = userId && userId.trim() ? userId.trim() : 'default';
+  setStored(STORAGE_KEYS.ONBOARDING_DISMISSED, {
+    ...map,
+    [key]: Boolean(dismissed),
+  });
+};
+
+/* --- AUTHENTICATION (REGISTER / LOGIN / SESSION) --- */
+const hashPasswordClient = (raw: string): string => {
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = (hash << 5) - hash + raw.charCodeAt(i);
+    hash |= 0;
+  }
+  return `hy_${Math.abs(hash).toString(16)}_${raw.length}`;
+};
+
+export const getAuthSession = (): AuthSession | null => {
+  return getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+};
+
+export const logoutAccount = () => {
+  localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+  cloudActionHooks.onLogout?.();
+  notifyListeners();
+};
+
+export const normalizeEnglishUsername = (raw: string): string => raw.trim().toLowerCase();
+
+export const isValidEnglishUsername = (raw: string): boolean => {
+  const clean = raw.trim();
+  // Must start/end cleanly and consist strictly of English letters, digits, dot, underscore, or hyphen (3..32 chars)
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,31}$/.test(clean);
+};
+
+export const containsNonEnglishCharacters = (raw: string): boolean => {
+  return /[^\x00-\x7F]/.test(raw);
+};
+
+export const isValidEmailAddress = (raw: string): boolean => {
+  const clean = normalizeAuthIdentifier(raw).toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+};
+
+export const isValidContactValue = (raw: string): boolean => {
+  return isValidEmailAddress(raw);
+};
+
+export const registerAccount = async (payload: {
+  name: string;
+  username: string;
+  contact?: string;
+  password: string;
+  language: AppLanguage;
+  inviteCode?: string;
+}): Promise<{ session: AuthSession; redeemedInvite?: InviteToken | null }> => {
+  const cleanName = payload.name.trim();
+  const cleanUsername = normalizeEnglishUsername(payload.username);
+  const cleanContact = payload.contact ? normalizeAuthIdentifier(payload.contact).toLowerCase() : '';
+  const cleanPassword = payload.password.trim();
+  const resolvedLang: AppLanguage = payload.language === 'en' ? 'en' : 'fa';
+
+  if (!cleanName || !cleanUsername || cleanPassword.length < 4) {
+    throw new Error(
+      resolvedLang === 'en'
+        ? 'Please enter your full name, English username, and password (at least 4 characters).'
+        : 'لطفاً نام و نام خانوادگی، نام کاربری انگلیسی و رمز عبور (حداقل ۴ کاراکتر) را وارد کنید.'
+    );
+  }
+
+  if (!isValidEnglishUsername(cleanUsername)) {
+    throw new Error(
+      resolvedLang === 'en'
+        ? 'Username must use English letters/numbers only (3-32 chars, e.g. ali_rezaei) and differ from your Persian full name.'
+        : 'نام کاربری ورود باید فقط شامل حروف و اعداد انگلیسی باشد (حداقل ۳ کاراکتر بدون حروف فارسی، مثال: maryam.ahmadi).'
+    );
+  }
+
+  if (cleanUsername === cleanName.trim().toLowerCase()) {
+    throw new Error(
+      resolvedLang === 'en'
+        ? 'Login username should be distinct from your display full name.'
+        : 'نام کاربری ورود باید با نام و نام خانوادگی نمایشی متفاوت باشد.'
+    );
+  }
+
+  if (!cleanContact || !isValidEmailAddress(cleanContact)) {
+    throw new Error(
+      resolvedLang === 'en'
+        ? 'Please enter a valid email address (used for password recovery).'
+        : 'لطفاً یک آدرس ایمیل معتبر وارد کنید (برای ارسال کد بازیابی رمز عبور استفاده می‌شود).'
+    );
+  }
+
+  const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+  if (
+    users.some(
+      (u) =>
+        normalizeEnglishUsername(u.username || u.identifier) === cleanUsername ||
+        normalizeAuthIdentifier(u.identifier) === cleanUsername
+    )
+  ) {
+    throw new Error(
+      resolvedLang === 'en'
+        ? 'This username is already taken. Please sign in or choose another username.'
+        : 'این نام کاربری قبلاً ثبت شده است. لطفاً نام کاربری دیگری انتخاب کنید یا وارد شوید.'
+    );
+  }
+
+  const trimmedInviteCode = extractInviteCode(payload.inviteCode || '');
+  if (trimmedInviteCode) {
+    const validInvite = await lookupInviteCode(trimmedInviteCode);
+    if (!validInvite) {
+      throw new Error(
+        resolvedLang === 'en'
+          ? 'The entered invite code is invalid or expired.'
+          : 'کد دعوت وارد شده معتبر نیست یا یافت نشد.'
+      );
+    }
+  }
+
+  let serverSession: AuthSession | null = null;
+  try {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: cleanName,
+        username: cleanUsername,
+        identifier: cleanUsername,
+        contact: cleanContact,
+        password: cleanPassword,
+        language: resolvedLang,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.session) serverSession = data.session;
+    } else {
+      const errData = await res.json().catch(() => null);
+      if (errData?.error) throw new Error(errData.error);
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
+      throw err;
+    }
+  }
+
+  const newUser: UserAccount = {
+    id: serverSession?.userId || `usr_${Date.now()}`,
+    name: cleanName,
+    username: cleanUsername,
+    identifier: cleanUsername,
+    phone: cleanContact && !cleanContact.includes('@') ? cleanContact : undefined,
+    email: cleanContact && cleanContact.includes('@') ? cleanContact : undefined,
+    passwordHash: hashPasswordClient(cleanPassword),
+    language: resolvedLang,
+    createdAt: new Date().toISOString(),
+  };
+
+  let redeemedInvite: InviteToken | null = null;
+  if (trimmedInviteCode) {
+    redeemedInvite = await redeemInviteCode(trimmedInviteCode, {
+      name: cleanName,
+      identifier: cleanContact || cleanUsername,
+    });
+  } else {
+    ensureCleanHomeForUser({
+      ownerId: newUser.id,
+      ownerName: cleanName,
+      language: resolvedLang,
+      email: newUser.email,
+      phone: newUser.phone,
+      forceCreateNew: true,
+    });
+  }
+
+  setStored(STORAGE_KEYS.USERS, [newUser, ...users]);
+
+  const session: AuthSession = serverSession || {
+    userId: newUser.id,
+    name: newUser.name,
+    username: newUser.username,
+    identifier: newUser.username,
+    language: resolvedLang,
+    loggedInAt: new Date().toISOString(),
+  };
+
+  setStored(STORAGE_KEYS.AUTH_SESSION, session);
+  setStored(STORAGE_KEYS.LANGUAGE, resolvedLang);
+
+  return { session, redeemedInvite };
+};
+
+export const loginAccount = async (payload: {
+  username: string;
+  password: string;
+}): Promise<AuthSession> => {
+  const cleanId = normalizeAuthIdentifier(payload.username);
+  const cleanPassword = payload.password.trim();
+
+  if (containsNonEnglishCharacters(payload.username.trim())) {
+    throw new Error('نام کاربری باید فقط با حروف انگلیسی یا ایمیل/شماره موبایل معتبر وارد شود.');
+  }
+
+  const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: cleanId, identifier: cleanId, password: cleanPassword }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.session) {
+        const session = data.session as AuthSession;
+        const contact = (data.userContact || {}) as { email?: string; phone?: string };
+        const existingIdx = users.findIndex(
+          (u) =>
+            u.id === session.userId ||
+            normalizeEnglishUsername(u.username || '') === normalizeEnglishUsername(session.username || '')
+        );
+        const syncedUser: UserAccount = {
+          id: session.userId,
+          name: session.name,
+          username: session.username || session.identifier,
+          identifier: session.username || session.identifier,
+          email: contact.email || (existingIdx >= 0 ? users[existingIdx].email : undefined),
+          phone: contact.phone || (existingIdx >= 0 ? users[existingIdx].phone : undefined),
+          passwordHash: hashPasswordClient(cleanPassword),
+          language: session.language,
+          createdAt: existingIdx >= 0 ? users[existingIdx].createdAt : new Date().toISOString(),
+        };
+        if (existingIdx >= 0) {
+          const next = [...users];
+          next[existingIdx] = syncedUser;
+          setStored(STORAGE_KEYS.USERS, next);
+        } else {
+          setStored(STORAGE_KEYS.USERS, [syncedUser, ...users]);
+        }
+        setStored(STORAGE_KEYS.AUTH_SESSION, session);
+        setStored(STORAGE_KEYS.LANGUAGE, session.language || 'fa');
+        return session;
+      }
+    } else if (res.status === 400 || res.status === 401) {
+      // Only check local offline account if it doesn't exist on server yet AND local hash matches;
+      // actually if server explicitly returned 401, reject unless account isn't on server?
+      // Since .data/auth-users.json persists server accounts, check if local legacy account exists:
+      const errData = await res.json().catch(() => null);
+      throw new Error(errData?.error || 'نام کاربری یا رمز عبور مطابقت ندارد.');
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
+      throw err;
+    }
+    // Offline fallback only when network fetch fails
+    const localUser = users.find(
+      (u) =>
+        normalizeEnglishUsername(u.username || '') === cleanId ||
+        normalizeAuthIdentifier(u.identifier) === cleanId ||
+        (u.email && u.email.toLowerCase() === cleanId) ||
+        (u.phone && u.phone === cleanId.replace(/[\s()-]/g, ''))
+    );
+    if (localUser && localUser.passwordHash === hashPasswordClient(cleanPassword)) {
+      const session: AuthSession = {
+        userId: localUser.id,
+        name: localUser.name,
+        username: localUser.username || localUser.identifier,
+        identifier: localUser.username || localUser.identifier,
+        language: localUser.language,
+        loggedInAt: new Date().toISOString(),
+      };
+      setStored(STORAGE_KEYS.AUTH_SESSION, session);
+      setStored(STORAGE_KEYS.LANGUAGE, localUser.language);
+      return session;
+    }
+  }
+
+  throw new Error('نام کاربری یا رمز عبور نادرست است. در صورت عدم ثبت‌نام، ابتدا ثبت‌نام کنید.');
+};
+
+export const normalizeAuthIdentifier = (raw: string): string =>
+  raw
+    .trim()
+    .toLowerCase()
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString())
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
+
+export const getRegisteredUsers = (): UserAccount[] => {
+  return getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+};
+
+export const findUserForMember = (member: FamilyMember): UserAccount | undefined => {
+  const users = getRegisteredUsers();
+  const phoneNorm = member.phone ? normalizeAuthIdentifier(member.phone) : '';
+  const emailNorm = member.email ? normalizeAuthIdentifier(member.email) : '';
+  const nameNorm = member.name.trim().toLowerCase();
+
+  return users.find(
+    (u) =>
+      (phoneNorm && (u.phone === phoneNorm || normalizeAuthIdentifier(u.identifier) === phoneNorm)) ||
+      (emailNorm && (u.email === emailNorm || normalizeAuthIdentifier(u.identifier) === emailNorm)) ||
+      u.name.trim().toLowerCase() === nameNorm
+  );
+};
+
+export const registerMemberAccountByAdmin = async (payload: {
+  homeId: string;
+  name: string;
+  username: string;
+  phone?: string;
+  email?: string;
+  password: string;
+  relation: string;
+  role: UserRole;
+  language?: AppLanguage;
+  avatar?: string;
+  createdByName?: string;
+}): Promise<{ user: UserAccount; member: FamilyMember }> => {
+  const cleanName = payload.name.trim();
+  const cleanUsername = normalizeEnglishUsername(payload.username);
+  const cleanPhone = payload.phone ? normalizeAuthIdentifier(payload.phone) : '';
+  const cleanEmail = payload.email ? normalizeAuthIdentifier(payload.email) : '';
+  const cleanPassword = payload.password.trim();
+  const resolvedLang: AppLanguage = payload.language === 'en' ? 'en' : 'fa';
+
+  if (!cleanName || !cleanUsername || cleanPassword.length < 4) {
+    throw new Error('نام و نام خانوادگی، نام کاربری انگلیسی و رمز عبور اولیه (حداقل ۴ کاراکتر) الزامی است.');
+  }
+
+  if (!isValidEnglishUsername(cleanUsername)) {
+    throw new Error('نام کاربری عضو باید فقط با حروف و اعداد انگلیسی (حداقل ۳ کاراکتر، مثل sara_mohammadi) وارد شود.');
+  }
+
+  const users = getRegisteredUsers();
+  const existingIdx = users.findIndex(
+    (u) =>
+      normalizeEnglishUsername(u.username || u.identifier) === cleanUsername ||
+      normalizeAuthIdentifier(u.identifier) === cleanUsername
+  );
+  const newUser: UserAccount = {
+    id: existingIdx >= 0 ? users[existingIdx].id : `usr_${Date.now()}`,
+    name: cleanName,
+    username: cleanUsername,
+    identifier: cleanUsername,
+    phone: cleanPhone || (existingIdx >= 0 ? users[existingIdx].phone : undefined),
+    email: cleanEmail || (existingIdx >= 0 ? users[existingIdx].email : undefined),
+    passwordHash: hashPasswordClient(cleanPassword),
+    language: resolvedLang,
+    createdAt: existingIdx >= 0 ? users[existingIdx].createdAt : new Date().toISOString(),
+  };
+
+  if (existingIdx >= 0) {
+    const nextUsers = [...users];
+    nextUsers[existingIdx] = newUser;
+    setStored(STORAGE_KEYS.USERS, nextUsers);
+  } else {
+    setStored(STORAGE_KEYS.USERS, [newUser, ...users]);
+  }
+
+  const session = getAuthSession();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.token) {
+    headers.Authorization = `Bearer ${session.token}`;
+  }
+
+  try {
+    const res = await fetch('/api/auth/admin-register-member', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: cleanName,
+        username: cleanUsername,
+        identifier: cleanUsername,
+        email: cleanEmail || undefined,
+        phone: cleanPhone || undefined,
+        password: cleanPassword,
+        language: resolvedLang,
+      }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      if (errData?.error) throw new Error(errData.error);
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
+      throw err;
+    }
+  }
+
+  const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, INITIAL_FAMILY_MEMBERS);
+  const existingMember = allMembers.find(
+    (m) =>
+      m.homeId === payload.homeId &&
+      ((cleanPhone && m.phone && normalizeAuthIdentifier(m.phone) === cleanPhone) ||
+        (cleanEmail && m.email && normalizeAuthIdentifier(m.email) === cleanEmail) ||
+        m.name.trim().toLowerCase() === cleanName.toLowerCase())
+  );
+
+  let resolvedMember: FamilyMember;
+  if (existingMember) {
+    resolvedMember = {
+      ...existingMember,
+      name: cleanName,
+      relation: payload.relation.trim() || existingMember.relation,
+      role: payload.role,
+      email: cleanEmail || existingMember.email,
+      phone: cleanPhone || existingMember.phone,
+      avatar: payload.avatar || existingMember.avatar,
+    };
+    updateFamilyMember(resolvedMember);
+  } else {
+    resolvedMember = addFamilyMember({
+      homeId: payload.homeId,
+      name: cleanName,
+      relation: payload.relation.trim() || 'عضو خانواده',
+      role: payload.role,
+      email: cleanEmail,
+      phone: cleanPhone,
+      avatar: payload.avatar || '👨‍💻',
+      joinedDate: getTodayPersian().str,
+    });
+  }
+
+  addNotification({
+    homeId: payload.homeId,
+    title: `ایجاد حساب ورود برای ${cleanName}`,
+    message: `حساب کاربری ${cleanName} (نام کاربری: ${cleanUsername}) توسط ${payload.createdByName || 'مدیر خانه'} به‌صورت مستقیم ثبت شد.`,
+    targetMemberName: cleanName,
+    type: 'system',
+  });
+
+  return { user: newUser, member: resolvedMember };
+};
+
+export interface PasswordResetDeliveryInfo {
+  success: boolean;
+  deliveryChannel: 'email' | 'sms';
+  maskedDestination: string;
+  expiresInMinutes: number;
+}
+
+export const requestPasswordReset = async (
+  rawIdentifier: string
+): Promise<PasswordResetDeliveryInfo> => {
+  const cleanId = normalizeAuthIdentifier(rawIdentifier);
+  if (!cleanId) {
+    throw new Error('لطفاً نام کاربری یا ایمیل ثبت‌شده خود را وارد کنید.');
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/request-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: cleanId, preferredChannel: 'email' }),
+    });
+  } catch {
+    throw new Error('ارتباط با سرور برای ارسال کد تایید برقرار نشد. لطفاً اتصال اینترنت را بررسی کنید.');
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      data?.error || 'امکان ارسال کد بازیابی رمز عبور به ایمیل در حال حاضر وجود ندارد.'
+    );
+  }
+
+  return {
+    success: true,
+    deliveryChannel: data?.deliveryChannel === 'sms' ? 'sms' : 'email',
+    maskedDestination: String(data?.maskedDestination || '***'),
+    expiresInMinutes: Number(data?.expiresInMinutes || 10),
+  };
+};
+
+export const resetPasswordSelfService = async (payload: {
+  identifier: string;
+  verificationInput: string;
+  newPassword: string;
+}): Promise<void> => {
+  const cleanId = normalizeAuthIdentifier(payload.identifier);
+  const cleanVerify = normalizeAuthIdentifier(payload.verificationInput);
+  const cleanPass = payload.newPassword.trim();
+
+  if (!cleanId || !/^\d{6}$/.test(cleanVerify) || cleanPass.length < 4) {
+    throw new Error('کد تایید ۶ رقمی ارسال‌شده به ایمیل و رمز عبور جدید (حداقل ۴ کاراکتر) الزامی است.');
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'self',
+        identifier: cleanId,
+        verificationInput: cleanVerify,
+        newPassword: cleanPass,
+      }),
+    });
+  } catch {
+    throw new Error('ارتباط با سرور برقرار نشد. لطفاً اتصال اینترنت را بررسی کنید.');
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.error || 'کد تایید وارد شده نادرست یا منقضی شده است.');
+  }
+
+  // Sync local offline password cache ONLY after server OTP verification succeeded
+  const users = getRegisteredUsers();
+  const idx = users.findIndex(
+    (u) =>
+      normalizeEnglishUsername(u.username || '') === cleanId ||
+      normalizeAuthIdentifier(u.identifier) === cleanId ||
+      (u.email && u.email.toLowerCase() === cleanId) ||
+      (u.phone && u.phone === cleanId.replace(/[\s()-]/g, ''))
+  );
+  if (idx >= 0) {
+    const nextUsers = [...users];
+    nextUsers[idx] = { ...nextUsers[idx], passwordHash: hashPasswordClient(cleanPass) };
+    setStored(STORAGE_KEYS.USERS, nextUsers);
+  }
+};
+
+export const resetPasswordByAdmin = async (payload: {
+  homeId: string;
+  memberName: string;
+  identifier: string;
+  newPassword: string;
+  adminName: string;
+}): Promise<UserAccount> => {
+  const cleanId = normalizeEnglishUsername(payload.identifier);
+  const cleanPass = payload.newPassword.trim();
+
+  if (!cleanId || cleanPass.length < 4) {
+    throw new Error('نام کاربری انگلیسی و رمز عبور جدید (حداقل ۴ کاراکتر) را وارد کنید.');
+  }
+  if (!isValidEnglishUsername(cleanId)) {
+    throw new Error('نام کاربری باید فقط با حروف و اعداد انگلیسی وارد شود.');
+  }
+
+  const session = getAuthSession();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.token) {
+    headers.Authorization = `Bearer ${session.token}`;
+  }
+
+  try {
+    const res = await fetch('/api/auth/reset-password', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        mode: 'admin',
+        identifier: cleanId,
+        newPassword: cleanPass,
+        name: payload.memberName.trim(),
+      }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      if (errData?.error) throw new Error(errData.error);
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
+      throw err;
+    }
+  }
+
+  const users = getRegisteredUsers();
+  const idx = users.findIndex(
+    (u) =>
+      normalizeEnglishUsername(u.username || '') === cleanId ||
+      normalizeAuthIdentifier(u.identifier) === cleanId ||
+      u.name.trim().toLowerCase() === payload.memberName.trim().toLowerCase()
+  );
+
+  let updatedUser: UserAccount;
+  if (idx >= 0) {
+    updatedUser = {
+      ...users[idx],
+      username: cleanId,
+      identifier: cleanId,
+      passwordHash: hashPasswordClient(cleanPass),
+    };
+    const nextUsers = [...users];
+    nextUsers[idx] = updatedUser;
+    setStored(STORAGE_KEYS.USERS, nextUsers);
+  } else {
+    updatedUser = {
+      id: `usr_${Date.now()}`,
+      name: payload.memberName.trim(),
+      username: cleanId,
+      identifier: cleanId,
+      passwordHash: hashPasswordClient(cleanPass),
+      language: getAppLanguage(),
+      createdAt: new Date().toISOString(),
+    };
+    setStored(STORAGE_KEYS.USERS, [updatedUser, ...users]);
+  }
+
+  addNotification({
+    homeId: payload.homeId,
+    title: `بازنشانی رمز عبور برای ${payload.memberName}`,
+    message: `رمز عبور حساب کاربری ${payload.memberName} توسط مدیر (${payload.adminName}) به‌روزرسانی شد.`,
+    targetMemberName: payload.memberName,
+    type: 'system',
+  });
+
+  return updatedUser;
+};
+
+/* --- INVITE LINKS & CODES --- */
+const generateSecureInviteCode16 = (): string => {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%&*_-+=';
+  const all = upper + lower + digits + symbols;
+
+  const getRandIndex = (max: number) => {
+    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+      const arr = new Uint32Array(1);
+      window.crypto.getRandomValues(arr);
+      return arr[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  };
+
+  // Guarantee at least one from each character class in the 16 chars
+  const chars = [
+    upper[getRandIndex(upper.length)],
+    lower[getRandIndex(lower.length)],
+    digits[getRandIndex(digits.length)],
+    symbols[getRandIndex(symbols.length)],
+  ];
+  while (chars.length < 16) {
+    chars.push(all[getRandIndex(all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = getRandIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+};
+
+export const getHomeInvites = (homeId: string): InviteToken[] => {
+  return getStored<InviteToken[]>(STORAGE_KEYS.INVITES, []).filter((i) => i.homeId === homeId);
+};
+
+export const createHomeInvite = async (payload: {
+  homeId: string;
+  homeName: string;
+  role: UserRole;
+  relation: string;
+  invitedName?: string;
+  createdByName: string;
+}): Promise<InviteToken> => {
+  const code = generateSecureInviteCode16();
+  const invite: InviteToken = {
+    code,
+    homeId: payload.homeId,
+    homeName: payload.homeName,
+    role: payload.role,
+    relation: payload.relation || 'عضو خانواده',
+    invitedName: payload.invitedName?.trim() || undefined,
+    createdByName: payload.createdByName || 'مدیر خانه',
+    createdAt: getTodayPersian().str,
+    redeemedCount: 0,
+  };
+
+  try {
+    await cloudActionHooks.onCreateInvite?.(invite);
+  } catch {
+    // Cloud optional when offline
+  }
+
+  try {
+    await fetch('/api/invites/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(invite),
+    });
+  } catch {
+    // Works offline locally too
+  }
+
+  const all = getStored<InviteToken[]>(STORAGE_KEYS.INVITES, []);
+  setStored(STORAGE_KEYS.INVITES, [invite, ...all]);
+  return invite;
+};
+
+export const updateHomeInvite = async (
+  code: string,
+  patch: { invitedName?: string; relation?: string; role?: UserRole }
+): Promise<InviteToken | null> => {
+  const all = getStored<InviteToken[]>(STORAGE_KEYS.INVITES, []);
+  const target = all.find((i) => i.code === code);
+  if (!target) return null;
+
+  const updated: InviteToken = {
+    ...target,
+    invitedName:
+      patch.invitedName !== undefined
+        ? patch.invitedName.trim() || undefined
+        : target.invitedName,
+    relation: patch.relation !== undefined ? patch.relation.trim() || target.relation : target.relation,
+    role: patch.role ?? target.role,
+  };
+
+  setStored(
+    STORAGE_KEYS.INVITES,
+    all.map((i) => (i.code === code ? updated : i))
+  );
+
+  try {
+    await cloudActionHooks.onUpdateInvite?.(updated);
+  } catch {
+    // Cloud optional when offline
+  }
+
+  try {
+    await fetch(`/api/invites/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        invitedName: updated.invitedName ?? '',
+        relation: updated.relation,
+        role: updated.role,
+      }),
+    });
+  } catch {
+    // Offline fallback supported
+  }
+
+  return updated;
+};
+
+export const deleteHomeInvite = async (code: string): Promise<void> => {
+  const all = getStored<InviteToken[]>(STORAGE_KEYS.INVITES, []);
+  setStored(
+    STORAGE_KEYS.INVITES,
+    all.filter((i) => i.code !== code)
+  );
+
+  try {
+    await cloudActionHooks.onDeleteInvite?.(code);
+  } catch {
+    // Cloud optional when offline
+  }
+
+  try {
+    await fetch(`/api/invites/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Offline fallback supported
+  }
+};
+
+export const extractInviteCode = (rawInput: string): string => {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('invite=')) {
+    try {
+      const idx = trimmed.indexOf('invite=');
+      const after = trimmed.slice(idx + 'invite='.length).split('&')[0].split('#')[0];
+      return decodeURIComponent(after).trim();
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+};
+
+export const lookupInviteCode = async (rawCode: string): Promise<InviteToken | null> => {
+  const code = extractInviteCode(rawCode);
+  if (!code) return null;
+
+  const local = getStored<InviteToken[]>(STORAGE_KEYS.INVITES, []).find(
+    (i) => i.code === code || i.code.toUpperCase() === code.toUpperCase()
+  );
+  if (local) return local;
+
+  try {
+    const cloudInv = await cloudActionHooks.onLookupInvite?.(code);
+    if (cloudInv) return cloudInv;
+  } catch {
+    // Fallback below
+  }
+
+  try {
+    const res = await fetch(`/api/invites/${encodeURIComponent(code)}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.invite) return data.invite as InviteToken;
+    }
+  } catch {
+    // Ignore network failure
+  }
+  return null;
+};
+
+export const redeemInviteCode = async (
+  rawCode: string,
+  userInfo: { name: string; identifier: string }
+): Promise<InviteToken | null> => {
+  const code = extractInviteCode(rawCode);
+  if (!code) return null;
+
+  let invite = await lookupInviteCode(code);
+  try {
+    await cloudActionHooks.onRedeemInvite?.(code);
+  } catch {
+    // Fallback below
+  }
+  try {
+    const res = await fetch('/api/invites/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.invite) invite = data.invite;
+    }
+  } catch {
+    // Offline fallback
+  }
+
+  if (!invite) {
+    throw new Error('کد دعوت وارد شده معتبر نیست یا یافت نشد.');
+  }
+
+  // Ensure invited home exists locally (if redeemed from another browser/device session)
+  const homes = getHomes();
+  const targetHome = homes.find((h) => h.id === invite!.homeId);
+  if (!targetHome) {
+    const importedHome: Home = {
+      id: invite.homeId,
+      name: invite.homeName,
+      type: 'apartment',
+      address: '',
+      city: '',
+      areaSqm: 0,
+      ownerId: 'owner_invited',
+      ownerName: invite.createdByName,
+      userRole: invite.role,
+      image: '/src/assets/images/homeyar_hero_home_1794470075027.jpg',
+      createdAt: getTodayPersian().str,
+    };
+    setStored(STORAGE_KEYS.HOMES, [importedHome, ...homes]);
+  }
+
+  // Add user to home members roster if not already there
+  const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+  const alreadyMember = allMembers.some(
+    (m) =>
+      m.homeId === invite!.homeId &&
+      (m.name.trim().toLowerCase() === userInfo.name.trim().toLowerCase() ||
+        (m.email && m.email.toLowerCase() === userInfo.identifier.toLowerCase()) ||
+        (m.phone && m.phone === userInfo.identifier))
+  );
+
+  if (!alreadyMember) {
+    const newMember: FamilyMember = {
+      id: `mem_${Date.now()}`,
+      homeId: invite.homeId,
+      name: userInfo.name,
+      relation: invite.relation || 'عضو خانواده',
+      role: invite.role,
+      email: userInfo.identifier.includes('@') ? userInfo.identifier : '',
+      phone: !userInfo.identifier.includes('@') ? userInfo.identifier : '',
+      avatar: '👨‍💻',
+      joinedDate: getTodayPersian().str,
+      isCurrentUser: true,
+    };
+    setStored(STORAGE_KEYS.MEMBERS, [...allMembers, newMember]);
+  }
+
+  // Increment local redeemed counter
+  const allInvites = getStored<InviteToken[]>(STORAGE_KEYS.INVITES, []);
+  if (allInvites.some((i) => i.code === invite!.code)) {
+    setStored(
+      STORAGE_KEYS.INVITES,
+      allInvites.map((i) =>
+        i.code === invite!.code ? { ...i, redeemedCount: i.redeemedCount + 1 } : i
+      )
+    );
+  }
+
+  setActiveHomeId(invite.homeId);
+
+  addNotification({
+    homeId: invite.homeId,
+    title: `عضویت جدید از طریق دعوت‌نامه`,
+    message: `«${userInfo.name}» با کد دعوت ${invite.code} به پنل «${invite.homeName}» پیوست.`,
+    targetMemberName: invite.createdByName,
+    type: 'system',
+  });
+
+  return invite;
+};
+

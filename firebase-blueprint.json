@@ -1,0 +1,521 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public non-PII profile of an authenticated HomeYar user across Web and Android.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "language": { "type": "string", "enum": ["fa", "en"] },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "homey_sage",
+            "mediterranean",
+            "ocean_breeze",
+            "lavender_dream",
+            "sunset",
+            "midnight_luxury",
+            "warm_sand",
+            "forest_sage",
+            "royal_cobalt",
+            "rose_velvet",
+            "midnight_dark"
+          ]
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "avatar": { "type": "string", "maxLength": 500000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "language", "createdAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated PII document for the user's email and phone number.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "Home": {
+      "title": "Home",
+      "description": "A shared residential property or residence managed across Web and Android.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "type": { "type": "string", "enum": ["apartment", "villa", "townhouse", "other"] },
+        "address": { "type": "string", "maxLength": 400 },
+        "city": { "type": "string", "maxLength": 100 },
+        "areaSqm": { "type": "number" },
+        "postalCode": { "type": "string", "maxLength": 30 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "image": { "type": "string", "maxLength": 500000 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "type", "ownerId", "ownerName", "createdAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Member profile and role assignment within a home.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relation": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "admin", "member", "guest"] },
+        "avatar": { "type": "string", "maxLength": 500000 },
+        "joinedDate": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "homeId", "name", "relation", "role", "joinedDate"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Home appliance or furniture asset with warranty tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 60 },
+        "room": { "type": "string", "maxLength": 100 },
+        "brand": { "type": "string", "maxLength": 100 },
+        "model": { "type": "string", "maxLength": 100 },
+        "serialNumber": { "type": "string", "maxLength": 100 },
+        "purchaseDate": { "type": "string", "maxLength": 40 },
+        "purchasePrice": { "type": "number" },
+        "warrantyExpiryDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "in_repair", "retired"] },
+        "image": { "type": "string", "maxLength": 500000 },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "homeId", "name", "category", "status"]
+    },
+    "MaintenanceIssue": {
+      "title": "MaintenanceIssue",
+      "description": "Repair request or ongoing maintenance ticket.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "priority": { "type": "string", "enum": ["low", "normal", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["reported", "scheduled", "in_progress", "completed", "cancelled"] },
+        "reportedDate": { "type": "string", "maxLength": 40 },
+        "cost": { "type": "number" }
+      },
+      "required": ["id", "homeId", "title", "priority", "status", "reportedDate"]
+    },
+    "PeriodicMaintenanceSchedule": {
+      "title": "PeriodicMaintenanceSchedule",
+      "description": "Recurring preventive maintenance plan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "assetName": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "frequencyMonths": { "type": "number" },
+        "lastDoneDate": { "type": "string", "maxLength": 40 },
+        "nextDueDate": { "type": "string", "maxLength": 40 },
+        "instructions": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "homeId", "title", "frequencyMonths", "nextDueDate"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Home income deposit or expense transaction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["expense", "income"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 40 },
+        "paymentMethod": { "type": "string", "enum": ["card", "transfer", "cash", "auto"] },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "homeId", "type", "category", "title", "amount", "date", "paymentMethod"]
+    },
+    "MonthlyBudget": {
+      "title": "MonthlyBudget",
+      "description": "Monthly home spending cap.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "month": { "type": "string", "maxLength": 20 },
+        "totalAllocated": { "type": "number" },
+        "spentAmount": { "type": "number" }
+      },
+      "required": ["id", "homeId", "month", "totalAllocated"]
+    },
+    "BankCard": {
+      "title": "BankCard",
+      "description": "Household bank card reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "bankName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cardNumber": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 }
+      },
+      "required": ["id", "homeId", "bankName", "cardNumber", "ownerName"]
+    },
+    "DocumentItem": {
+      "title": "DocumentItem",
+      "description": "Stored warranty, invoice, deed, or contract metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 60 },
+        "uploadDate": { "type": "string", "maxLength": 40 },
+        "fileSize": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "homeId", "title", "category", "uploadDate"]
+    },
+    "ShoppingItem": {
+      "title": "ShoppingItem",
+      "description": "Item on active shopping queue or purchased archive.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 60 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "estimatedPrice": { "type": "number" },
+        "isPurchased": { "type": "boolean" },
+        "priority": { "type": "string", "enum": ["low", "normal", "medium", "high", "urgent"] }
+      },
+      "required": ["id", "homeId", "title", "category", "quantity", "unit", "isPurchased", "priority"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Named household pantry or storage room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isDefault": { "type": "boolean" }
+      },
+      "required": ["id", "homeId", "name"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Stocked pantry/warehouse inventory item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "minThreshold": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 120 },
+        "isLowStock": { "type": "boolean" }
+      },
+      "required": ["id", "homeId", "title", "quantity", "minThreshold", "unit", "isLowStock"]
+    },
+    "UtilityService": {
+      "title": "UtilityService",
+      "description": "Household utility bill and settlement status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "serviceType": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "billAmount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "enum": ["paid", "unpaid", "overdue"] }
+      },
+      "required": ["id", "homeId", "serviceType", "title", "billAmount", "dueDate", "paymentStatus"]
+    },
+    "CustomServiceType": {
+      "title": "CustomServiceType",
+      "description": "Admin-defined custom utility category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 }
+      },
+      "required": ["id", "homeId", "label"]
+    },
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "Assigned household chore or task.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "assignedToMemberId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedToMemberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "priority": { "type": "string", "enum": ["low", "normal", "medium", "high", "urgent"] },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "isCompleted": { "type": "boolean" }
+      },
+      "required": ["id", "homeId", "title", "assignedToMemberId", "assignedToMemberName", "priority", "dueDate", "isCompleted"]
+    },
+    "ReminderItem": {
+      "title": "ReminderItem",
+      "description": "Aggregated alert or due reminder for a home.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["bill", "maintenance", "warranty", "document", "shopping", "task", "installment", "vehicle"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "isDismissed": { "type": "boolean" },
+        "urgency": { "type": "string", "enum": ["normal", "urgent"] }
+      },
+      "required": ["id", "homeId", "type", "title", "dueDate", "isDismissed", "urgency"]
+    },
+    "InstallmentPlan": {
+      "title": "InstallmentPlan",
+      "description": "Recurring household installment or loan repayment plan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 60 },
+        "lenderName": { "type": "string", "maxLength": 120 },
+        "totalAmount": { "type": "number" },
+        "installmentAmount": { "type": "number" },
+        "totalInstallments": { "type": "number" },
+        "paidInstallments": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "nextDueDate": { "type": "string", "maxLength": 40 },
+        "lastPaidDate": { "type": "string", "maxLength": 40 },
+        "autoRecordExpense": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "completed", "paused"] },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "homeId", "title", "category", "totalAmount", "installmentAmount", "totalInstallments", "paidInstallments", "startDate", "nextDueDate", "autoRecordExpense", "status"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Household car or motorcycle record with insurance, inspection, and mileage tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "vehicleType": { "type": "string", "maxLength": 40 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "model": { "type": "string", "maxLength": 80 },
+        "year": { "type": "string", "maxLength": 20 },
+        "plateNumber": { "type": "string", "maxLength": 40 },
+        "color": { "type": "string", "maxLength": 40 },
+        "fuelType": { "type": "string", "maxLength": 30 },
+        "currentMileageKm": { "type": "number" },
+        "nextOilChangeKm": { "type": "number" },
+        "nextServiceDate": { "type": "string", "maxLength": 40 },
+        "thirdPartyInsuranceExpiry": { "type": "string", "maxLength": 40 },
+        "bodyInsuranceExpiry": { "type": "string", "maxLength": 40 },
+        "technicalInspectionExpiry": { "type": "string", "maxLength": 40 },
+        "fuelCardNumber": { "type": "string", "maxLength": 60 },
+        "driverMemberName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "homeId", "name", "vehicleType", "fuelType", "currentMileageKm"]
+    },
+    "VehicleServiceLog": {
+      "title": "VehicleServiceLog",
+      "description": "Categorized service, repair, insurance, or fuel log for a vehicle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "vehicleName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "mainGroup": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 40 },
+        "mileageKm": { "type": "number" },
+        "nextDueMileageKm": { "type": "number" },
+        "nextDueDate": { "type": "string", "maxLength": 40 },
+        "cost": { "type": "number" },
+        "serviceCenterName": { "type": "string", "maxLength": 120 },
+        "recordAsExpense": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "homeId", "vehicleId", "vehicleName", "mainGroup", "category", "title", "date", "cost"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Targeted notification targeted to a home member across Web and Android.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "targetMemberId": { "type": "string", "maxLength": 128 },
+        "targetMemberName": { "type": "string", "maxLength": 120 },
+        "timestamp": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "homeId", "title", "message", "timestamp", "type"]
+    },
+    "CalendarNote": {
+      "title": "CalendarNote",
+      "description": "User note attached to a specific calendar date or due event inside a home.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 40 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "eventTitle": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "homeId", "date", "note", "authorName", "createdAt"]
+    },
+    "InviteToken": {
+      "title": "InviteToken",
+      "description": "Home invitation code redeemable across Web and Android.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "homeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "homeName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "role": { "type": "string", "enum": ["owner", "admin", "member", "guest"] },
+        "relation": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "redeemedCount": { "type": "number" }
+      },
+      "required": ["code", "homeId", "homeName", "role", "relation", "createdByUid", "createdByName", "createdAt", "redeemedCount"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Authenticated user's non-PII preferences (language, theme, display name, avatar)."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "User's private PII (email, phone) strictly isolated to the owner."
+    },
+    "/homes/{homeId}": {
+      "schema": { "$ref": "#/entities/Home" },
+      "description": "Shared home root document containing memberUids and adminUids access arrays."
+    },
+    "/homes/{homeId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Family member records inside the home."
+    },
+    "/homes/{homeId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Home assets and appliances."
+    },
+    "/homes/{homeId}/maintenance/{issueId}": {
+      "schema": { "$ref": "#/entities/MaintenanceIssue" },
+      "description": "Maintenance issues and repair tickets."
+    },
+    "/homes/{homeId}/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/PeriodicMaintenanceSchedule" },
+      "description": "Periodic preventive maintenance schedules."
+    },
+    "/homes/{homeId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "Home income and expense transactions."
+    },
+    "/homes/{homeId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/MonthlyBudget" },
+      "description": "Monthly home budgets."
+    },
+    "/homes/{homeId}/bankCards/{cardId}": {
+      "schema": { "$ref": "#/entities/BankCard" },
+      "description": "Household bank cards."
+    },
+    "/homes/{homeId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentItem" },
+      "description": "Home documents and warranties."
+    },
+    "/homes/{homeId}/shopping/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingItem" },
+      "description": "Shopping items (active and purchased archive)."
+    },
+    "/homes/{homeId}/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Household warehouses and pantries."
+    },
+    "/homes/{homeId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Stocked pantry inventory items."
+    },
+    "/homes/{homeId}/utilities/{serviceId}": {
+      "schema": { "$ref": "#/entities/UtilityService" },
+      "description": "Utility bills and services."
+    },
+    "/homes/{homeId}/serviceTypes/{typeId}": {
+      "schema": { "$ref": "#/entities/CustomServiceType" },
+      "description": "Custom service types created by admins."
+    },
+    "/homes/{homeId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskItem" },
+      "description": "Household chores and assigned tasks."
+    },
+    "/homes/{homeId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/ReminderItem" },
+      "description": "Due alerts and reminders."
+    },
+    "/homes/{homeId}/installments/{installmentId}": {
+      "schema": { "$ref": "#/entities/InstallmentPlan" },
+      "description": "Recurring household installment plans."
+    },
+    "/homes/{homeId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Registered household vehicles."
+    },
+    "/homes/{homeId}/vehicleLogs/{logId}": {
+      "schema": { "$ref": "#/entities/VehicleServiceLog" },
+      "description": "Categorized service, repair, insurance, and fuel logs for vehicles."
+    },
+    "/homes/{homeId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Targeted household notifications."
+    },
+    "/homes/{homeId}/calendarNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/CalendarNote" },
+      "description": "User notes attached to calendar dates and due events."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteToken" },
+      "description": "Home invite codes redeemable across Web and Android."
+    }
+  }
+}

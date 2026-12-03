@@ -1,0 +1,800 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Primitive Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'behradoraji83@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteId(code) {
+      return code is string && code.size() >= 4 && code.size() <= 80 && code.matches('^[A-Za-z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Master Gate helpers fetching parent Home document
+    function homeDoc(homeId) {
+      return get(/databases/$(database)/documents/homes/$(homeId));
+    }
+
+    function homeExists(homeId) {
+      return exists(/databases/$(database)/documents/homes/$(homeId));
+    }
+
+    function isHomeMember(homeId) {
+      return isSignedIn() && homeExists(homeId) && request.auth.uid in homeDoc(homeId).data.memberUids;
+    }
+
+    function isHomeAdmin(homeId) {
+      return isSignedIn() && homeExists(homeId) && (
+        homeDoc(homeId).data.ownerId == request.auth.uid ||
+        request.auth.uid in homeDoc(homeId).data.adminUids ||
+        isBootstrappedAdmin()
+      );
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNum(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validators
+    // -------------------------------------------------------------------------
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'language', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'language', 'theme', 'themeMode', 'avatar', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        isValidStr(data.displayName, 1, 120) &&
+        data.language in ['fa', 'en'] &&
+        (!( 'theme' in data ) || data.theme in [
+          'homey_sage', 'mediterranean', 'ocean_breeze', 'lavender_dream', 'sunset', 'midnight_luxury',
+          'warm_sand', 'forest_sage', 'royal_cobalt', 'rose_velvet', 'midnight_dark'
+        ]) &&
+        (!( 'themeMode' in data ) || data.themeMode in ['light', 'dark', 'system']) &&
+        isOptStr(data, 'avatar', 500000) &&
+        isValidStr(data.createdAt, 1, 60) &&
+        isOptStr(data, 'updatedAt', 60);
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt']) &&
+        data.uid == userId &&
+        isOptStr(data, 'email', 200) &&
+        isOptStr(data, 'phone', 40) &&
+        isOptStr(data, 'updatedAt', 60);
+    }
+
+    function isValidHome(data, homeId) {
+      return data.keys().hasAll(['id', 'name', 'type', 'ownerId', 'ownerName', 'memberUids', 'adminUids', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'type', 'address', 'city', 'areaSqm', 'postalCode',
+          'ownerId', 'ownerName', 'userRole', 'image', 'notes', 'createdAt',
+          'updatedAt', 'memberUids', 'adminUids', 'lastInviteCode', 'settings'
+        ]) &&
+        data.id == homeId &&
+        isValidStr(data.name, 1, 150) &&
+        data.type in ['apartment', 'villa', 'townhouse', 'other'] &&
+        isValidStr(data.ownerId, 1, 128) &&
+        isValidStr(data.ownerName, 1, 120) &&
+        isOptStr(data, 'address', 400) &&
+        isOptStr(data, 'city', 100) &&
+        isOptNum(data, 'areaSqm') &&
+        isOptStr(data, 'postalCode', 30) &&
+        isOptStr(data, 'userRole', 20) &&
+        isOptStr(data, 'image', 500000) &&
+        isOptStr(data, 'notes', 1000) &&
+        isValidStr(data.createdAt, 1, 60) &&
+        isOptStr(data, 'updatedAt', 60) &&
+        isOptStr(data, 'lastInviteCode', 80) &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 30 && data.memberUids[0] is string &&
+        data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 15 && data.adminUids[0] is string &&
+        (!( 'settings' in data ) || data.settings is map);
+    }
+
+    function isValidMember(data, homeId, memberId) {
+      return data.keys().hasAll(['id', 'homeId', 'name', 'relation', 'role', 'joinedDate']) &&
+        data.keys().hasOnly(['id', 'homeId', 'uid', 'name', 'relation', 'role', 'avatar', 'joinedDate', 'isCurrentUser']) &&
+        data.id == memberId &&
+        data.homeId == homeId &&
+        isOptStr(data, 'uid', 128) &&
+        isValidStr(data.name, 1, 120) &&
+        isValidStr(data.relation, 1, 80) &&
+        data.role in ['owner', 'admin', 'member', 'guest'] &&
+        isOptStr(data, 'avatar', 500000) &&
+        isValidStr(data.joinedDate, 1, 40) &&
+        isOptBool(data, 'isCurrentUser');
+    }
+
+    function isValidAsset(data, homeId, assetId) {
+      return data.keys().hasAll(['id', 'homeId', 'name', 'category', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'name', 'category', 'room', 'brand', 'model',
+          'serialNumber', 'purchaseDate', 'purchasePrice', 'warrantyExpiryDate',
+          'status', 'image', 'notes', 'invoiceDocumentId', 'maintenanceCount'
+        ]) &&
+        data.id == assetId &&
+        data.homeId == homeId &&
+        isValidStr(data.name, 1, 200) &&
+        isValidStr(data.category, 1, 60) &&
+        data.status in ['active', 'in_repair', 'retired'] &&
+        isOptStr(data, 'room', 100) &&
+        isOptStr(data, 'brand', 100) &&
+        isOptStr(data, 'model', 100) &&
+        isOptStr(data, 'serialNumber', 100) &&
+        isOptStr(data, 'purchaseDate', 40) &&
+        isOptNum(data, 'purchasePrice') &&
+        isOptStr(data, 'warrantyExpiryDate', 40) &&
+        isOptStr(data, 'image', 500000) &&
+        isOptStr(data, 'notes', 1000) &&
+        isOptStr(data, 'invoiceDocumentId', 128) &&
+        isOptNum(data, 'maintenanceCount');
+    }
+
+    function isValidMaintenance(data, homeId, issueId) {
+      return data.keys().hasAll(['id', 'homeId', 'title', 'priority', 'status', 'reportedDate']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'assetId', 'assetName', 'title', 'description',
+          'priority', 'status', 'reportedDate', 'scheduledDate', 'completedDate',
+          'technicianName', 'technicianPhone', 'cost', 'warrantyMonths', 'notes', 'photos'
+        ]) &&
+        data.id == issueId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        data.priority in ['low', 'normal', 'medium', 'high', 'urgent'] &&
+        data.status in ['reported', 'scheduled', 'in_progress', 'completed', 'cancelled'] &&
+        isValidStr(data.reportedDate, 1, 40) &&
+        isOptStr(data, 'assetId', 128) &&
+        isOptStr(data, 'assetName', 160) &&
+        isOptStr(data, 'description', 1500) &&
+        isOptStr(data, 'scheduledDate', 40) &&
+        isOptStr(data, 'completedDate', 40) &&
+        isOptStr(data, 'technicianName', 120) &&
+        isOptStr(data, 'technicianPhone', 40) &&
+        isOptNum(data, 'cost') &&
+        isOptNum(data, 'warrantyMonths') &&
+        isOptStr(data, 'notes', 1000) &&
+        (!( 'photos' in data ) || (data.photos is list && data.photos.size() <= 5 && (data.photos.size() == 0 || data.photos[0] is string)));
+    }
+
+    function isValidSchedule(data, homeId, scheduleId) {
+      return data.keys().hasAll(['id', 'homeId', 'title', 'frequencyMonths', 'nextDueDate']) &&
+        data.keys().hasOnly(['id', 'homeId', 'assetId', 'assetName', 'title', 'frequencyMonths', 'lastDoneDate', 'nextDueDate', 'instructions']) &&
+        data.id == scheduleId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        data.frequencyMonths is number && data.frequencyMonths >= 1 &&
+        isValidStr(data.nextDueDate, 1, 40) &&
+        isOptStr(data, 'assetId', 128) &&
+        isOptStr(data, 'assetName', 160) &&
+        isOptStr(data, 'lastDoneDate', 40) &&
+        isOptStr(data, 'instructions', 1000);
+    }
+
+    function isValidTransaction(data, homeId, txId) {
+      return data.keys().hasAll(['id', 'homeId', 'type', 'category', 'title', 'amount', 'date', 'paymentMethod']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'type', 'category', 'title', 'amount', 'date',
+          'paidByMemberId', 'paidByMemberName', 'paymentMethod',
+          'bankCardId', 'bankCardTitle', 'receiptDocumentId', 'notes'
+        ]) &&
+        data.id == txId &&
+        data.homeId == homeId &&
+        data.type in ['expense', 'income'] &&
+        isValidStr(data.category, 1, 60) &&
+        isValidStr(data.title, 1, 200) &&
+        data.amount is number && data.amount >= 0 &&
+        isValidStr(data.date, 1, 40) &&
+        data.paymentMethod in ['card', 'transfer', 'cash', 'auto'] &&
+        isOptStr(data, 'paidByMemberId', 128) &&
+        isOptStr(data, 'paidByMemberName', 120) &&
+        isOptStr(data, 'bankCardId', 128) &&
+        isOptStr(data, 'bankCardTitle', 150) &&
+        isOptStr(data, 'receiptDocumentId', 128) &&
+        isOptStr(data, 'notes', 1000);
+    }
+
+    function isValidBudget(data, homeId, budgetId) {
+      return data.keys().hasAll(['id', 'homeId', 'month', 'totalAllocated']) &&
+        data.keys().hasOnly(['id', 'homeId', 'month', 'totalAllocated', 'spentAmount']) &&
+        data.id == budgetId &&
+        data.homeId == homeId &&
+        isValidStr(data.month, 1, 20) &&
+        data.totalAllocated is number && data.totalAllocated >= 0 &&
+        isOptNum(data, 'spentAmount');
+    }
+
+    function isValidBankCard(data, homeId, cardId) {
+      return data.keys().hasAll(['id', 'homeId', 'bankName', 'cardNumber', 'ownerName']) &&
+        data.keys().hasOnly(['id', 'homeId', 'bankName', 'cardNumber', 'ownerName', 'ownerType', 'ownerNote', 'color']) &&
+        data.id == cardId &&
+        data.homeId == homeId &&
+        isValidStr(data.bankName, 1, 80) &&
+        isValidStr(data.cardNumber, 4, 32) &&
+        isValidStr(data.ownerName, 1, 120) &&
+        isOptStr(data, 'ownerType', 20) &&
+        isOptStr(data, 'ownerNote', 200) &&
+        isOptStr(data, 'color', 40);
+    }
+
+    function isValidDocument(data, homeId, docId) {
+      return data.keys().hasAll(['id', 'homeId', 'title', 'category', 'uploadDate']) &&
+        data.keys().hasOnly(['id', 'homeId', 'title', 'category', 'relatedAssetId', 'relatedAssetName', 'fileNumber', 'uploadDate', 'expiryDate', 'fileSize', 'fileUrl', 'notes']) &&
+        data.id == docId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        isValidStr(data.category, 1, 60) &&
+        isValidStr(data.uploadDate, 1, 40) &&
+        isOptStr(data, 'relatedAssetId', 128) &&
+        isOptStr(data, 'relatedAssetName', 160) &&
+        isOptStr(data, 'fileNumber', 100) &&
+        isOptStr(data, 'expiryDate', 40) &&
+        isOptStr(data, 'fileSize', 40) &&
+        isOptStr(data, 'fileUrl', 500000) &&
+        isOptStr(data, 'notes', 1000);
+    }
+
+    function isValidShopping(data, homeId, itemId) {
+      return data.keys().hasAll(['id', 'homeId', 'title', 'category', 'quantity', 'unit', 'isPurchased', 'priority']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'title', 'category', 'quantity', 'unit',
+          'estimatedPrice', 'actualPrice', 'listGroup', 'createdAt',
+          'isPurchased', 'purchasedAt', 'priority', 'assignedMemberId', 'assignedMemberName'
+        ]) &&
+        data.id == itemId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        isValidStr(data.category, 1, 60) &&
+        data.quantity is number && data.quantity >= 0 &&
+        isValidStr(data.unit, 1, 40) &&
+        data.isPurchased is bool &&
+        data.priority in ['low', 'normal', 'medium', 'high', 'urgent'] &&
+        isOptNum(data, 'estimatedPrice') &&
+        isOptNum(data, 'actualPrice') &&
+        isOptStr(data, 'listGroup', 120) &&
+        isOptStr(data, 'createdAt', 60) &&
+        isOptStr(data, 'purchasedAt', 60) &&
+        isOptStr(data, 'assignedMemberId', 128) &&
+        isOptStr(data, 'assignedMemberName', 120);
+    }
+
+    function isValidWarehouse(data, homeId, warehouseId) {
+      return data.keys().hasAll(['id', 'homeId', 'name']) &&
+        data.keys().hasOnly(['id', 'homeId', 'name', 'description', 'isDefault']) &&
+        data.id == warehouseId &&
+        data.homeId == homeId &&
+        isValidStr(data.name, 1, 120) &&
+        isOptStr(data, 'description', 300) &&
+        isOptBool(data, 'isDefault');
+    }
+
+    function isValidInventory(data, homeId, itemId) {
+      return data.keys().hasAll(['id', 'homeId', 'title', 'quantity', 'minThreshold', 'unit', 'isLowStock']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'warehouseId', 'title', 'category', 'quantity',
+          'minThreshold', 'unit', 'location', 'isLowStock', 'buyerMemberId', 'buyerMemberName'
+        ]) &&
+        data.id == itemId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        data.quantity is number && data.quantity >= 0 &&
+        data.minThreshold is number && data.minThreshold >= 0 &&
+        isValidStr(data.unit, 1, 40) &&
+        data.isLowStock is bool &&
+        isOptStr(data, 'warehouseId', 128) &&
+        isOptStr(data, 'category', 80) &&
+        isOptStr(data, 'location', 120) &&
+        isOptStr(data, 'buyerMemberId', 128) &&
+        isOptStr(data, 'buyerMemberName', 120);
+    }
+
+    function isValidUtility(data, homeId, serviceId) {
+      return data.keys().hasAll(['id', 'homeId', 'serviceType', 'title', 'billAmount', 'dueDate', 'paymentStatus']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'serviceType', 'title', 'billingId', 'paymentId',
+          'provider', 'period', 'billAmount', 'dueDate', 'paymentStatus',
+          'paidAt', 'receiptNumber', 'receiptImage', 'autoPayEnabled'
+        ]) &&
+        data.id == serviceId &&
+        data.homeId == homeId &&
+        isValidStr(data.serviceType, 1, 80) &&
+        isValidStr(data.title, 1, 200) &&
+        data.billAmount is number && data.billAmount >= 0 &&
+        isValidStr(data.dueDate, 1, 40) &&
+        data.paymentStatus in ['paid', 'unpaid', 'overdue'] &&
+        isOptStr(data, 'billingId', 80) &&
+        isOptStr(data, 'paymentId', 80) &&
+        isOptStr(data, 'provider', 120) &&
+        isOptStr(data, 'period', 80) &&
+        isOptStr(data, 'paidAt', 60) &&
+        isOptStr(data, 'receiptNumber', 100) &&
+        isOptStr(data, 'receiptImage', 500000) &&
+        isOptBool(data, 'autoPayEnabled');
+    }
+
+    function isValidServiceType(data, homeId, typeId) {
+      return data.keys().hasAll(['id', 'homeId', 'label']) &&
+        data.keys().hasOnly(['id', 'homeId', 'label', 'iconName', 'colorClass']) &&
+        data.id == typeId &&
+        data.homeId == homeId &&
+        isValidStr(data.label, 1, 100) &&
+        isOptStr(data, 'iconName', 60) &&
+        isOptStr(data, 'colorClass', 120);
+    }
+
+    function isValidTask(data, homeId, taskId) {
+      return data.keys().hasAll(['id', 'homeId', 'title', 'assignedToMemberId', 'assignedToMemberName', 'priority', 'dueDate', 'isCompleted']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'title', 'assignedToMemberId', 'assignedToMemberName',
+          'assignedToUid', 'priority', 'dueDate', 'isCompleted', 'completedAt', 'category'
+        ]) &&
+        data.id == taskId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 240) &&
+        isValidStr(data.assignedToMemberId, 1, 128) &&
+        isValidStr(data.assignedToMemberName, 1, 120) &&
+        data.priority in ['low', 'normal', 'medium', 'high', 'urgent'] &&
+        isValidStr(data.dueDate, 1, 40) &&
+        data.isCompleted is bool &&
+        isOptStr(data, 'assignedToUid', 128) &&
+        isOptStr(data, 'completedAt', 60) &&
+        isOptStr(data, 'category', 80);
+    }
+
+    function isValidReminder(data, homeId, reminderId) {
+      return data.keys().hasAll(['id', 'homeId', 'type', 'title', 'dueDate', 'isDismissed', 'urgency']) &&
+        data.keys().hasOnly(['id', 'homeId', 'type', 'title', 'description', 'dueDate', 'isDismissed', 'urgency', 'targetModule']) &&
+        data.id == reminderId &&
+        data.homeId == homeId &&
+        data.type in ['bill', 'maintenance', 'warranty', 'document', 'shopping', 'task', 'installment', 'vehicle'] &&
+        isValidStr(data.title, 1, 200) &&
+        isValidStr(data.dueDate, 1, 40) &&
+        data.isDismissed is bool &&
+        data.urgency in ['normal', 'urgent'] &&
+        isOptStr(data, 'description', 600) &&
+        isOptStr(data, 'targetModule', 40);
+    }
+
+    function isValidInstallment(data, homeId, installmentId) {
+      return data.keys().hasAll([
+          'id', 'homeId', 'title', 'category', 'totalAmount', 'installmentAmount',
+          'totalInstallments', 'paidInstallments', 'startDate', 'nextDueDate',
+          'autoRecordExpense', 'status'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'title', 'category', 'lenderName', 'totalAmount',
+          'installmentAmount', 'totalInstallments', 'paidInstallments', 'startDate',
+          'nextDueDate', 'lastPaidDate', 'autoRecordExpense', 'status', 'notes'
+        ]) &&
+        data.id == installmentId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        isValidStr(data.category, 1, 60) &&
+        data.totalAmount is number && data.totalAmount >= 0 &&
+        data.installmentAmount is number && data.installmentAmount >= 0 &&
+        data.totalInstallments is number && data.totalInstallments >= 1 &&
+        data.paidInstallments is number && data.paidInstallments >= 0 &&
+        isValidStr(data.startDate, 1, 40) &&
+        isValidStr(data.nextDueDate, 1, 40) &&
+        data.autoRecordExpense is bool &&
+        data.status in ['active', 'completed', 'paused'] &&
+        isOptStr(data, 'lenderName', 120) &&
+        isOptStr(data, 'lastPaidDate', 40) &&
+        isOptStr(data, 'notes', 1000);
+    }
+
+    function isValidVehicle(data, homeId, vehicleId) {
+      return data.keys().hasAll(['id', 'homeId', 'name', 'vehicleType', 'fuelType', 'currentMileageKm']) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'name', 'vehicleType', 'brand', 'model', 'year',
+          'plateNumber', 'color', 'fuelType', 'currentMileageKm', 'nextOilChangeKm',
+          'nextServiceDate', 'thirdPartyInsuranceExpiry', 'bodyInsuranceExpiry',
+          'technicalInspectionExpiry', 'fuelCardNumber', 'driverMemberName', 'notes'
+        ]) &&
+        data.id == vehicleId &&
+        data.homeId == homeId &&
+        isValidStr(data.name, 1, 150) &&
+        isValidStr(data.vehicleType, 1, 40) &&
+        isValidStr(data.fuelType, 1, 30) &&
+        data.currentMileageKm is number && data.currentMileageKm >= 0 &&
+        isOptStr(data, 'brand', 80) &&
+        isOptStr(data, 'model', 80) &&
+        isOptStr(data, 'year', 20) &&
+        isOptStr(data, 'plateNumber', 40) &&
+        isOptStr(data, 'color', 40) &&
+        isOptNum(data, 'nextOilChangeKm') &&
+        isOptStr(data, 'nextServiceDate', 40) &&
+        isOptStr(data, 'thirdPartyInsuranceExpiry', 40) &&
+        isOptStr(data, 'bodyInsuranceExpiry', 40) &&
+        isOptStr(data, 'technicalInspectionExpiry', 40) &&
+        isOptStr(data, 'fuelCardNumber', 60) &&
+        isOptStr(data, 'driverMemberName', 120) &&
+        isOptStr(data, 'notes', 1000);
+    }
+
+    function isValidVehicleLog(data, homeId, logId) {
+      return data.keys().hasAll([
+          'id', 'homeId', 'vehicleId', 'vehicleName', 'mainGroup',
+          'category', 'title', 'date', 'cost'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'homeId', 'vehicleId', 'vehicleName', 'mainGroup', 'category',
+          'title', 'date', 'mileageKm', 'nextDueMileageKm', 'nextDueDate',
+          'cost', 'serviceCenterName', 'recordAsExpense', 'notes'
+        ]) &&
+        data.id == logId &&
+        data.homeId == homeId &&
+        data.vehicleId is string && data.vehicleId.size() <= 128 &&
+        isValidStr(data.vehicleName, 1, 150) &&
+        isValidStr(data.mainGroup, 1, 40) &&
+        isValidStr(data.category, 1, 60) &&
+        isValidStr(data.title, 1, 200) &&
+        isValidStr(data.date, 1, 40) &&
+        data.cost is number && data.cost >= 0 &&
+        isOptNum(data, 'mileageKm') &&
+        isOptNum(data, 'nextDueMileageKm') &&
+        isOptStr(data, 'nextDueDate', 40) &&
+        isOptStr(data, 'serviceCenterName', 120) &&
+        isOptBool(data, 'recordAsExpense') &&
+        isOptStr(data, 'notes', 1000);
+    }
+
+    function isValidNotification(data, homeId, notifId) {
+      return data.keys().hasAll(['id', 'homeId', 'title', 'message', 'timestamp', 'type']) &&
+        data.keys().hasOnly(['id', 'homeId', 'title', 'message', 'senderName', 'targetMemberId', 'targetMemberName', 'timestamp', 'type']) &&
+        data.id == notifId &&
+        data.homeId == homeId &&
+        isValidStr(data.title, 1, 200) &&
+        isValidStr(data.message, 1, 1000) &&
+        isValidStr(data.timestamp, 1, 60) &&
+        isValidStr(data.type, 1, 60) &&
+        isOptStr(data, 'senderName', 120) &&
+        isOptStr(data, 'targetMemberId', 128) &&
+        isOptStr(data, 'targetMemberName', 120);
+    }
+
+    function isValidCalendarNote(data, homeId, noteId) {
+      return data.keys().hasAll(['id', 'homeId', 'date', 'note', 'authorName', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'homeId', 'date', 'eventId', 'eventTitle', 'note', 'authorName', 'createdAt']) &&
+        data.id == noteId &&
+        data.homeId == homeId &&
+        isValidStr(data.date, 1, 40) &&
+        isValidStr(data.note, 1, 1000) &&
+        isValidStr(data.authorName, 1, 120) &&
+        isValidStr(data.createdAt, 1, 60) &&
+        isOptStr(data, 'eventId', 128) &&
+        isOptStr(data, 'eventTitle', 200);
+    }
+
+    function isValidInvite(data, inviteDocId) {
+      return data.keys().hasAll(['code', 'homeId', 'homeName', 'role', 'relation', 'createdByUid', 'createdByName', 'createdAt', 'redeemedCount']) &&
+        data.keys().hasOnly(['code', 'homeId', 'homeName', 'role', 'relation', 'invitedName', 'createdByUid', 'createdByName', 'createdAt', 'redeemedCount']) &&
+        isValidInviteId(inviteDocId) &&
+        isValidStr(data.code, 4, 32) &&
+        isValidId(data.homeId) &&
+        isValidStr(data.homeName, 1, 150) &&
+        data.role in ['owner', 'admin', 'member', 'guest'] &&
+        isValidStr(data.relation, 1, 80) &&
+        isValidStr(data.createdByUid, 1, 128) &&
+        isValidStr(data.createdByName, 1, 120) &&
+        isValidStr(data.createdAt, 1, 60) &&
+        data.redeemedCount is number && data.redeemedCount >= 0 &&
+        isOptStr(data, 'invitedName', 120);
+    }
+
+    // -------------------------------------------------------------------------
+    // Connection Probe
+    // -------------------------------------------------------------------------
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // -------------------------------------------------------------------------
+    // User Profiles & Isolated Private PII
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin());
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserPublic(incoming(), userId);
+      allow update: if isValidId(userId) && isOwner(userId) && isValidUserPublic(incoming(), userId) &&
+        incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /private/info {
+        allow get: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isOwner(userId) && isValidUserPrivate(incoming(), userId);
+        allow update: if isValidId(userId) && isOwner(userId) && isValidUserPrivate(incoming(), userId) &&
+          incoming().uid == existing().uid;
+        allow delete: if isValidId(userId) && isOwner(userId);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Invites
+    // -------------------------------------------------------------------------
+    match /invites/{inviteCode} {
+      allow get: if isValidInviteId(inviteCode) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.createdByUid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidInviteId(inviteCode) && isSignedIn() &&
+        isValidInvite(incoming(), inviteCode) &&
+        incoming().createdByUid == request.auth.uid &&
+        isHomeAdmin(incoming().homeId);
+      allow update: if isValidInviteId(inviteCode) && isSignedIn() && isValidInvite(incoming(), inviteCode) && (
+        (isHomeAdmin(existing().homeId) && incoming().homeId == existing().homeId && incoming().createdByUid == existing().createdByUid) ||
+        (incoming().diff(existing()).affectedKeys().hasOnly(['redeemedCount']) && incoming().redeemedCount == existing().redeemedCount + 1)
+      );
+      allow delete: if isValidInviteId(inviteCode) && isSignedIn() && isHomeAdmin(existing().homeId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Homes Root & Subcollections (Master Gate Pattern)
+    // -------------------------------------------------------------------------
+    match /homes/{homeId} {
+      allow get: if isValidId(homeId) && isSignedIn() && (request.auth.uid in existing().memberUids || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isBootstrappedAdmin());
+      allow create: if isValidId(homeId) && isSignedIn() &&
+        isValidHome(incoming(), homeId) &&
+        incoming().ownerId == request.auth.uid &&
+        request.auth.uid in incoming().memberUids &&
+        request.auth.uid in incoming().adminUids;
+      allow update: if isValidId(homeId) && isSignedIn() && isValidHome(incoming(), homeId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId && (
+          (existing().ownerId == request.auth.uid || request.auth.uid in existing().adminUids || isBootstrappedAdmin()) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lastInviteCode', 'updatedAt']) &&
+            ('lastInviteCode' in incoming()) &&
+            isValidInviteId(incoming().lastInviteCode) &&
+            exists(/databases/$(database)/documents/invites/$(incoming().lastInviteCode)) &&
+            get(/databases/$(database)/documents/invites/$(incoming().lastInviteCode)).data.homeId == homeId &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            request.auth.uid in incoming().memberUids
+          )
+        );
+      allow delete: if isValidId(homeId) && isSignedIn() && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+
+      // Members
+      match /members/{memberId} {
+        allow get: if isValidId(homeId) && isValidId(memberId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(memberId) && isValidMember(incoming(), homeId, memberId) && (
+          isHomeAdmin(homeId) ||
+          (isHomeMember(homeId) && incoming().uid == request.auth.uid && incoming().role != 'owner' && incoming().role != 'admin')
+        );
+        allow update: if isValidId(homeId) && isValidId(memberId) && isValidMember(incoming(), homeId, memberId) &&
+          incoming().homeId == existing().homeId && (
+            isHomeAdmin(homeId) ||
+            (isHomeMember(homeId) && existing().uid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['avatar']))
+          );
+        allow delete: if isValidId(homeId) && isValidId(memberId) && isHomeAdmin(homeId);
+      }
+
+      // Assets
+      match /assets/{assetId} {
+        allow get: if isValidId(homeId) && isValidId(assetId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(assetId) && isHomeMember(homeId) && isValidAsset(incoming(), homeId, assetId);
+        allow update: if isValidId(homeId) && isValidId(assetId) && isHomeAdmin(homeId) && isValidAsset(incoming(), homeId, assetId);
+        allow delete: if isValidId(homeId) && isValidId(assetId) && isHomeAdmin(homeId);
+      }
+
+      // Maintenance
+      match /maintenance/{issueId} {
+        allow get: if isValidId(homeId) && isValidId(issueId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(issueId) && isHomeMember(homeId) && isValidMaintenance(incoming(), homeId, issueId);
+        allow update: if isValidId(homeId) && isValidId(issueId) && isHomeAdmin(homeId) && isValidMaintenance(incoming(), homeId, issueId);
+        allow delete: if isValidId(homeId) && isValidId(issueId) && isHomeAdmin(homeId);
+      }
+
+      // Periodic Schedules
+      match /schedules/{scheduleId} {
+        allow get: if isValidId(homeId) && isValidId(scheduleId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(scheduleId) && isHomeAdmin(homeId) && isValidSchedule(incoming(), homeId, scheduleId);
+        allow update: if isValidId(homeId) && isValidId(scheduleId) && isHomeMember(homeId) && isValidSchedule(incoming(), homeId, scheduleId);
+        allow delete: if isValidId(homeId) && isValidId(scheduleId) && isHomeAdmin(homeId);
+      }
+
+      // Financial Transactions
+      match /transactions/{txId} {
+        allow get: if isValidId(homeId) && isValidId(txId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(txId) && isHomeMember(homeId) && isValidTransaction(incoming(), homeId, txId);
+        allow update: if isValidId(homeId) && isValidId(txId) && isHomeAdmin(homeId) && isValidTransaction(incoming(), homeId, txId);
+        allow delete: if isValidId(homeId) && isValidId(txId) && isHomeAdmin(homeId);
+      }
+
+      // Monthly Budgets
+      match /budgets/{budgetId} {
+        allow get: if isValidId(homeId) && isValidId(budgetId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(budgetId) && isHomeAdmin(homeId) && isValidBudget(incoming(), homeId, budgetId);
+        allow delete: if isValidId(homeId) && isValidId(budgetId) && isHomeAdmin(homeId);
+      }
+
+      // Bank Cards
+      match /bankCards/{cardId} {
+        allow get: if isValidId(homeId) && isValidId(cardId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(cardId) && isHomeAdmin(homeId) && isValidBankCard(incoming(), homeId, cardId);
+        allow delete: if isValidId(homeId) && isValidId(cardId) && isHomeAdmin(homeId);
+      }
+
+      // Documents
+      match /documents/{docId} {
+        allow get: if isValidId(homeId) && isValidId(docId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(docId) && isHomeMember(homeId) && isValidDocument(incoming(), homeId, docId);
+        allow update: if isValidId(homeId) && isValidId(docId) && isHomeAdmin(homeId) && isValidDocument(incoming(), homeId, docId);
+        allow delete: if isValidId(homeId) && isValidId(docId) && isHomeAdmin(homeId);
+      }
+
+      // Shopping Items
+      match /shopping/{itemId} {
+        allow get: if isValidId(homeId) && isValidId(itemId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(itemId) && isHomeMember(homeId) && isValidShopping(incoming(), homeId, itemId);
+        allow update: if isValidId(homeId) && isValidId(itemId) && isHomeMember(homeId) && isValidShopping(incoming(), homeId, itemId) && (
+          isHomeAdmin(homeId) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['isPurchased', 'purchasedAt', 'actualPrice', 'assignedMemberId', 'assignedMemberName'])
+        );
+        allow delete: if isValidId(homeId) && isValidId(itemId) && isHomeAdmin(homeId);
+      }
+
+      // Warehouses
+      match /warehouses/{warehouseId} {
+        allow get: if isValidId(homeId) && isValidId(warehouseId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(warehouseId) && isHomeAdmin(homeId) && isValidWarehouse(incoming(), homeId, warehouseId);
+        allow delete: if isValidId(homeId) && isValidId(warehouseId) && isHomeAdmin(homeId);
+      }
+
+      // Inventory Items
+      match /inventory/{itemId} {
+        allow get: if isValidId(homeId) && isValidId(itemId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(itemId) && isHomeMember(homeId) && isValidInventory(incoming(), homeId, itemId);
+        allow delete: if isValidId(homeId) && isValidId(itemId) && isHomeAdmin(homeId);
+      }
+
+      // Utilities & Custom Service Types
+      match /utilities/{serviceId} {
+        allow get: if isValidId(homeId) && isValidId(serviceId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(serviceId) && isHomeMember(homeId) && isValidUtility(incoming(), homeId, serviceId);
+        allow update: if isValidId(homeId) && isValidId(serviceId) && isHomeMember(homeId) && isValidUtility(incoming(), homeId, serviceId) && (
+          isHomeAdmin(homeId) ||
+          (existing().paymentStatus != 'paid' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paidAt', 'receiptNumber']))
+        );
+        allow delete: if isValidId(homeId) && isValidId(serviceId) && isHomeAdmin(homeId);
+      }
+
+      match /serviceTypes/{typeId} {
+        allow get: if isValidId(homeId) && isValidId(typeId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(typeId) && isHomeAdmin(homeId) && isValidServiceType(incoming(), homeId, typeId);
+        allow delete: if isValidId(homeId) && isValidId(typeId) && isHomeAdmin(homeId);
+      }
+
+      // Tasks (Tiered Identity Logic: only assignee / 'all' can complete; admin can edit metadata or restore from archive)
+      match /tasks/{taskId} {
+        allow get: if isValidId(homeId) && isValidId(taskId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(taskId) && isHomeMember(homeId) && isValidTask(incoming(), homeId, taskId);
+        allow update: if isValidId(homeId) && isValidId(taskId) && isHomeMember(homeId) && isValidTask(incoming(), homeId, taskId) && (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['isCompleted', 'completedAt']) && (
+            (incoming().isCompleted == true && (
+              existing().assignedToMemberId == 'all' ||
+              existing().assignedToUid == request.auth.uid
+            )) ||
+            (existing().isCompleted == true && incoming().isCompleted == false && (
+              isHomeAdmin(homeId) ||
+              existing().assignedToMemberId == 'all' ||
+              existing().assignedToUid == request.auth.uid
+            ))
+          )) ||
+          (isHomeAdmin(homeId) && incoming().isCompleted == existing().isCompleted)
+        );
+        allow delete: if isValidId(homeId) && isValidId(taskId) && isHomeAdmin(homeId);
+      }
+
+      // Reminders
+      match /reminders/{reminderId} {
+        allow get: if isValidId(homeId) && isValidId(reminderId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(reminderId) && isHomeMember(homeId) && isValidReminder(incoming(), homeId, reminderId);
+        allow delete: if isValidId(homeId) && isValidId(reminderId) && isHomeAdmin(homeId);
+      }
+
+      // Installments
+      match /installments/{installmentId} {
+        allow get: if isValidId(homeId) && isValidId(installmentId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create, update: if isValidId(homeId) && isValidId(installmentId) && isHomeMember(homeId) && isValidInstallment(incoming(), homeId, installmentId);
+        allow delete: if isValidId(homeId) && isValidId(installmentId) && isHomeAdmin(homeId);
+      }
+
+      // Vehicles
+      match /vehicles/{vehicleId} {
+        allow get: if isValidId(homeId) && isValidId(vehicleId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(vehicleId) && isHomeMember(homeId) && isValidVehicle(incoming(), homeId, vehicleId);
+        allow update: if isValidId(homeId) && isValidId(vehicleId) && isHomeMember(homeId) && isValidVehicle(incoming(), homeId, vehicleId);
+        allow delete: if isValidId(homeId) && isValidId(vehicleId) && isHomeAdmin(homeId);
+      }
+
+      // Vehicle Service Logs
+      match /vehicleLogs/{logId} {
+        allow get: if isValidId(homeId) && isValidId(logId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(logId) && isHomeMember(homeId) && isValidVehicleLog(incoming(), homeId, logId);
+        allow update: if isValidId(homeId) && isValidId(logId) && isHomeAdmin(homeId) && isValidVehicleLog(incoming(), homeId, logId);
+        allow delete: if isValidId(homeId) && isValidId(logId) && isHomeAdmin(homeId);
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow get: if isValidId(homeId) && isValidId(notifId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(notifId) && isHomeMember(homeId) && isValidNotification(incoming(), homeId, notifId);
+        allow update: if false;
+        allow delete: if isValidId(homeId) && isValidId(notifId) && isHomeMember(homeId);
+      }
+
+      // Calendar Notes
+      match /calendarNotes/{noteId} {
+        allow get: if isValidId(homeId) && isValidId(noteId) && isHomeMember(homeId);
+        allow list: if isHomeMember(homeId);
+        allow create: if isValidId(homeId) && isValidId(noteId) && isHomeMember(homeId) && isValidCalendarNote(incoming(), homeId, noteId);
+        allow update: if isValidId(homeId) && isValidId(noteId) && isHomeMember(homeId) && isValidCalendarNote(incoming(), homeId, noteId) &&
+          incoming().homeId == existing().homeId;
+        allow delete: if isValidId(homeId) && isValidId(noteId) && isHomeMember(homeId);
+      }
+    }
+  }
+}

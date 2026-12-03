@@ -1,0 +1,1721 @@
+import React, { useState, useEffect } from 'react';
+import {
+  FamilyMember,
+  TaskItem,
+  UserRole,
+  InviteToken,
+  AppLanguage,
+} from '../../types';
+import { toPersianDigits } from '../../utils/formatters';
+import {
+  UserPlus,
+  Plus,
+  Phone,
+  Mail,
+  Trash2,
+  Copy,
+  Camera,
+  Edit2,
+  Link2,
+  KeyRound,
+  Eye,
+  EyeOff,
+  UserCheck,
+  Users,
+  Shield,
+} from 'lucide-react';
+import { Modal } from '../common/Modal';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { getTodayPersian } from '../../utils/persianDate';
+import {
+  getHomeInvites,
+  createHomeInvite,
+  updateHomeInvite,
+  deleteHomeInvite,
+  getAuthSession,
+  registerMemberAccountByAdmin,
+  resetPasswordByAdmin,
+  findUserForMember,
+  getAppLanguage,
+  containsNonEnglishCharacters,
+} from '../../services/storageService';
+import { buildMessengerLinks, copyMessengerText } from '../../utils/messengers';
+
+interface FamilyModuleProps {
+  homeId: string;
+  members: FamilyMember[];
+  tasks?: TaskItem[];
+  currentUserRole?: UserRole;
+  homeName?: string;
+  openInviteModalSignal?: number;
+  onAddMember: (member: Omit<FamilyMember, 'id'>) => void;
+  onUpdateMember: (member: FamilyMember) => void;
+  onDeleteMember: (memberId: string) => void;
+}
+
+const ROLE_LABELS: Record<UserRole, { label: string; desc: string; badgeClass: string }> = {
+  owner: {
+    label: 'مالک اصلی',
+    desc: 'دسترسی نامحدود، مدیریت اعضا و حذف خانه',
+    badgeClass: 'bg-amber-100 text-amber-900 border-amber-200',
+  },
+  admin: {
+    label: 'مدیر خانواده',
+    desc: 'ثبت و ویرایش اموال، هزینه‌ها و وظایف',
+    badgeClass: 'bg-stone-100 text-stone-800 border-stone-200',
+  },
+  member: {
+    label: 'عضو خانواده',
+    desc: 'مشاهده اطلاعات، انجام وظایف و ثبت خریدها',
+    badgeClass: 'bg-stone-50 text-stone-600 border-stone-200',
+  },
+  guest: {
+    label: 'مهمان / ناظر',
+    desc: 'دسترسی فقط خواندنی به موارد عمومی',
+    badgeClass: 'bg-stone-50 text-stone-400 border-stone-200',
+  },
+};
+
+const RELATION_GROUPS: Array<{ group: string; options: string[] }> = [
+  {
+    group: 'خانواده درجه یک',
+    options: ['همسر', 'فرزند', 'پدر', 'مادر', 'خواهر', 'برادر'],
+  },
+  {
+    group: 'بستگان و فامیل',
+    options: ['پدربزرگ', 'مادربزرگ', 'عروس / داماد', 'نوه'],
+  },
+  {
+    group: 'ساکنان و همکاران خانه',
+    options: ['هم‌خانه', 'مهمان', 'پرستار / همکار خانه', 'مستاجر'],
+  },
+];
+
+const ALL_PRESET_RELATIONS = RELATION_GROUPS.flatMap((g) => g.options);
+
+const STICKER_AVATARS = [
+  '👩‍💼',
+  '👨‍💻',
+  '👧',
+  '👦',
+  '👵',
+  '👴',
+  '👩‍🍳',
+  '👨‍🔧',
+  '🏡',
+  '🌸',
+  '🐱',
+  '🪴',
+  '🎨',
+  '📚',
+  '☕',
+];
+
+interface RelationSelectorProps {
+  value: string;
+  onChange: (nextVal: string) => void;
+  label?: string;
+}
+
+const RelationSelector: React.FC<RelationSelectorProps> = ({
+  value,
+  onChange,
+  label = 'نسبت در خانواده',
+}) => {
+  const isPreset = ALL_PRESET_RELATIONS.includes(value);
+  const [customMode, setCustomMode] = useState<boolean>(!isPreset && value !== '');
+
+  useEffect(() => {
+    if (ALL_PRESET_RELATIONS.includes(value)) {
+      setCustomMode(false);
+    }
+  }, [value]);
+
+  const selectValue = customMode ? '__custom__' : isPreset ? value : '__custom__';
+
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-xs font-semibold text-stone-700">{label}</label>
+      <select
+        value={selectValue}
+        onChange={(e) => {
+          if (e.target.value === '__custom__') {
+            setCustomMode(true);
+            if (isPreset) onChange('');
+          } else {
+            setCustomMode(false);
+            onChange(e.target.value);
+          }
+        }}
+        className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer focus:outline-hidden focus:border-stone-400"
+      >
+        {RELATION_GROUPS.map((grp) => (
+          <optgroup key={grp.group} label={grp.group}>
+            {grp.options.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+        <optgroup label="سایر">
+          <option value="__custom__">سایر (عنوان دلخواه)</option>
+        </optgroup>
+      </select>
+
+      {(customMode || !isPreset) && (
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="عنوان نسبت را بنویسید"
+          className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white focus:outline-hidden focus:border-stone-400"
+        />
+      )}
+    </div>
+  );
+};
+
+export const FamilyModule: React.FC<FamilyModuleProps> = ({
+  homeId,
+  members,
+  tasks = [],
+  currentUserRole = 'owner',
+  homeName = 'خانه‌یار',
+  openInviteModalSignal = 0,
+  onAddMember,
+  onUpdateMember,
+  onDeleteMember,
+}) => {
+  // Modals
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [inviteModalTab, setInviteModalTab] = useState<'link' | 'direct_account' | 'roster'>('link');
+  const [editingMember, setEditingMember] = useState<FamilyMember | null>(null);
+
+  // Invite link & code state
+  const [invites, setInvites] = useState<InviteToken[]>(() => getHomeInvites(homeId));
+  const [inviteLinkForm, setInviteLinkForm] = useState<{
+    invitedName: string;
+    relation: string;
+    role: UserRole;
+  }>({
+    invitedName: '',
+    relation: 'همسر',
+    role: 'member',
+  });
+  const [latestInvite, setLatestInvite] = useState<InviteToken | null>(null);
+  const [inviteCopied, setInviteCopied] = useState<'code' | 'link' | null>(null);
+  const [messengerCopiedMsg, setMessengerCopiedMsg] = useState<string | null>(null);
+  const [editingInvite, setEditingInvite] = useState<InviteToken | null>(null);
+  const [editInviteForm, setEditInviteForm] = useState<{
+    invitedName: string;
+    relation: string;
+    role: UserRole;
+  }>({
+    invitedName: '',
+    relation: 'همسر',
+    role: 'member',
+  });
+  const [inviteToDelete, setInviteToDelete] = useState<InviteToken | null>(null);
+
+  const [memberToDelete, setMemberToDelete] = useState<FamilyMember | null>(null);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+
+  // Add / Edit Member Form State
+  const [memberForm, setMemberForm] = useState<Partial<FamilyMember>>({
+    name: '',
+    relation: 'همسر',
+    role: 'member',
+    email: '',
+    phone: '',
+    avatar: '👩‍💼',
+  });
+
+  // Direct Account Registration Form State
+  const [directRegForm, setDirectRegForm] = useState<{
+    name: string;
+    username: string;
+    contact: string;
+    password: string;
+    relation: string;
+    role: UserRole;
+    language: AppLanguage;
+    avatar: string;
+  }>({
+    name: '',
+    username: '',
+    contact: '',
+    password: '',
+    relation: 'همسر',
+    role: 'member',
+    language: getAppLanguage(),
+    avatar: '👩‍💼',
+  });
+  const [showDirectPassword, setShowDirectPassword] = useState(false);
+  const [directRegLoading, setDirectRegLoading] = useState(false);
+  const [directRegError, setDirectRegError] = useState('');
+  const [directRegSuccess, setDirectRegSuccess] = useState<{
+    name: string;
+    username: string;
+    password: string;
+  } | null>(null);
+
+  // Admin Reset Member Password Modal State
+  const [memberForPasswordReset, setMemberForPasswordReset] = useState<FamilyMember | null>(null);
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [resetSuccessMsg, setResetSuccessMsg] = useState('');
+
+  useEffect(() => {
+    setInvites(getHomeInvites(homeId));
+  }, [homeId]);
+
+  useEffect(() => {
+    if (openInviteModalSignal > 0) {
+      setEditingMember(null);
+      setInviteModalTab('link');
+      setDirectRegError('');
+      setDirectRegSuccess(null);
+      setIsInviteModalOpen(true);
+    }
+  }, [openInviteModalSignal]);
+
+  const isAdminOrOwner = currentUserRole === 'owner' || currentUserRole === 'admin';
+  const session = getAuthSession();
+  const senderDisplayName =
+    session?.name || members.find((m) => m.isCurrentUser)?.name || 'عضو خانواده';
+
+  const adminCount = members.filter((m) => m.role === 'owner' || m.role === 'admin').length;
+  const activeAccountsCount = members.filter((m) => Boolean(findUserForMember(m))).length;
+
+  const handleOpenAddMember = (defaultTab: 'link' | 'direct_account' | 'roster' = 'link') => {
+    setEditingMember(null);
+    setInviteModalTab(defaultTab);
+    setDirectRegError('');
+    setDirectRegSuccess(null);
+    setShowDirectPassword(false);
+    setDirectRegForm({
+      name: '',
+      username: '',
+      contact: '',
+      password: '',
+      relation: 'همسر',
+      role: 'member',
+      language: getAppLanguage(),
+      avatar: '👩‍💼',
+    });
+    setMemberForm({
+      name: '',
+      relation: 'همسر',
+      role: 'member',
+      email: '',
+      phone: '',
+      avatar: '👩‍💼',
+    });
+    setIsInviteModalOpen(true);
+  };
+
+  const handleOpenEditMember = (member: FamilyMember) => {
+    setEditingMember(member);
+    setInviteModalTab('roster');
+    setMemberForm({
+      name: member.name,
+      relation: member.relation,
+      role: member.role,
+      email: member.email,
+      phone: member.phone,
+      avatar: member.avatar || '👩‍💼',
+    });
+    setIsInviteModalOpen(true);
+  };
+
+  const directUsernameHasInvalidChars =
+    directRegForm.username.length > 0 &&
+    (containsNonEnglishCharacters(directRegForm.username) || /\s/.test(directRegForm.username));
+
+  const directUsernameSameAsName =
+    directRegForm.username.trim().length > 0 &&
+    directRegForm.username.trim().toLowerCase() === directRegForm.name.trim().toLowerCase();
+
+  const handleDirectAccountRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDirectRegError('');
+    setDirectRegSuccess(null);
+
+    if (directUsernameHasInvalidChars) {
+      setDirectRegError('نام کاربری ورود باید فقط شامل حروف و اعداد انگلیسی (بدون فاصله) باشد.');
+      return;
+    }
+    if (directUsernameSameAsName) {
+      setDirectRegError('نام کاربری ورود نباید با نام و نام خانوادگی نمایشی یکسان باشد.');
+      return;
+    }
+
+    const contactClean = directRegForm.contact.trim();
+    const isEmail = contactClean.includes('@');
+
+    setDirectRegLoading(true);
+    try {
+      await registerMemberAccountByAdmin({
+        homeId,
+        name: directRegForm.name,
+        username: directRegForm.username,
+        phone: !isEmail && contactClean ? contactClean : undefined,
+        email: isEmail ? contactClean : undefined,
+        password: directRegForm.password,
+        relation: directRegForm.relation || 'عضو خانواده',
+        role: directRegForm.role,
+        language: directRegForm.language,
+        avatar: directRegForm.avatar,
+        createdByName: senderDisplayName,
+      });
+      setDirectRegSuccess({
+        name: directRegForm.name.trim(),
+        username: directRegForm.username.trim().toLowerCase(),
+        password: directRegForm.password.trim(),
+      });
+      setDirectRegForm({
+        name: '',
+        username: '',
+        contact: '',
+        password: '',
+        relation: 'همسر',
+        role: 'member',
+        language: getAppLanguage(),
+        avatar: '👨‍💻',
+      });
+    } catch (err: unknown) {
+      setDirectRegError(
+        err instanceof Error ? err.message : 'خطا در ایجاد حساب کاربری برای عضو جدید.'
+      );
+    } finally {
+      setDirectRegLoading(false);
+    }
+  };
+
+  const handleOpenPasswordReset = (member: FamilyMember) => {
+    const linked = findUserForMember(member);
+    setMemberForPasswordReset(member);
+    setResetIdentifier(linked?.username || linked?.identifier || '');
+    setResetNewPassword('');
+    setShowResetPassword(false);
+    setResetError('');
+    setResetSuccessMsg('');
+  };
+
+  const resetUsernameHasInvalidChars =
+    resetIdentifier.length > 0 &&
+    (containsNonEnglishCharacters(resetIdentifier) || /\s/.test(resetIdentifier));
+
+  const handleAdminResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberForPasswordReset) return;
+    setResetError('');
+    setResetSuccessMsg('');
+
+    if (resetUsernameHasInvalidChars) {
+      setResetError('نام کاربری باید فقط با حروف و اعداد انگلیسی وارد شود.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      const updatedUser = await resetPasswordByAdmin({
+        homeId,
+        memberName: memberForPasswordReset.name,
+        identifier: resetIdentifier,
+        newPassword: resetNewPassword,
+        adminName: senderDisplayName,
+      });
+      setResetSuccessMsg(
+        `رمز عبور جدید برای «${memberForPasswordReset.name}» با نام کاربری @${updatedUser.username} ذخیره شد.`
+      );
+      setResetNewPassword('');
+    } catch (err: unknown) {
+      setResetError(err instanceof Error ? err.message : 'خطا در بازنشانی رمز عبور عضو.');
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const handleGenerateInviteLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const created = await createHomeInvite({
+      homeId,
+      homeName,
+      role: inviteLinkForm.role,
+      relation: inviteLinkForm.relation.trim() || 'عضو خانواده',
+      invitedName: inviteLinkForm.invitedName.trim() || undefined,
+      createdByName: senderDisplayName,
+    });
+    setLatestInvite(created);
+    setInvites(getHomeInvites(homeId));
+    setInviteLinkForm({ invitedName: '', relation: 'همسر', role: 'member' });
+  };
+
+  const handleOpenEditInvite = (inv: InviteToken) => {
+    setEditingInvite(inv);
+    setEditInviteForm({
+      invitedName: inv.invitedName || '',
+      relation: inv.relation || 'عضو خانواده',
+      role: inv.role,
+    });
+  };
+
+  const handleSaveEditInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInvite) return;
+    await updateHomeInvite(editingInvite.code, {
+      invitedName: editInviteForm.invitedName.trim() || undefined,
+      relation: editInviteForm.relation.trim() || 'عضو خانواده',
+      role: editInviteForm.role,
+    });
+    setInvites(getHomeInvites(homeId));
+    setEditingInvite(null);
+  };
+
+  const handleConfirmDeleteInvite = async () => {
+    if (!inviteToDelete) return;
+    await deleteHomeInvite(inviteToDelete.code);
+    setInvites(getHomeInvites(homeId));
+    if (latestInvite?.code === inviteToDelete.code) {
+      setLatestInvite(null);
+    }
+    setInviteToDelete(null);
+  };
+
+  const getInviteUrl = (code: string) => {
+    const encoded = encodeURIComponent(code);
+    if (typeof window === 'undefined') return `/?invite=${encoded}`;
+    return `${window.location.origin}/?invite=${encoded}`;
+  };
+
+  const buildInviteShareMessage = (invite: InviteToken) => {
+    const recipientLine = invite.invitedName ? `\nبرای: ${invite.invitedName}` : '';
+    return `دعوت‌نامه خانه‌یار از طرف: ${invite.createdByName}${recipientLine}\nلینک عضویت: ${getInviteUrl(invite.code)}\nکد دعوت: ${invite.code}`;
+  };
+
+  const handleCopyInvite = (type: 'code' | 'link', invite: InviteToken) => {
+    const text = type === 'code' ? invite.code : buildInviteShareMessage(invite);
+    navigator.clipboard.writeText(text);
+    setInviteCopied(type);
+    setTimeout(() => setInviteCopied(null), 2200);
+  };
+
+  const handleInviteOrUpdateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberForm.name) return;
+
+    if (editingMember) {
+      onUpdateMember({
+        ...editingMember,
+        name: memberForm.name.trim(),
+        relation: memberForm.relation?.trim() || editingMember.relation,
+        role: (memberForm.role as UserRole) || editingMember.role,
+        email: memberForm.email || '',
+        phone: memberForm.phone || '',
+        avatar: memberForm.avatar || editingMember.avatar,
+      });
+    } else {
+      onAddMember({
+        homeId,
+        name: memberForm.name.trim(),
+        relation: memberForm.relation?.trim() || 'عضو خانواده',
+        role: (memberForm.role as UserRole) || 'member',
+        email: memberForm.email || '',
+        phone: memberForm.phone || '',
+        avatar: memberForm.avatar || '👩‍💼',
+        joinedDate: getTodayPersian().str,
+      });
+    }
+
+    setIsInviteModalOpen(false);
+    setEditingMember(null);
+    setMemberForm({
+      name: '',
+      relation: 'همسر',
+      role: 'member',
+      email: '',
+      phone: '',
+      avatar: '👩‍💼',
+    });
+  };
+
+  const handleAvatarFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setMemberForm({ ...memberForm, avatar: reader.result });
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  return (
+    <div className="space-y-6 pb-12">
+      {/* Structured Header Card */}
+      <div className="hy-card p-5 sm:p-6 rounded-2xl space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <span className="text-xs font-semibold text-[var(--hy-primary)]">
+              مدیریت اعضای خانه و سطوح دسترسی
+            </span>
+            <h2 className="text-lg font-bold text-[var(--hy-text)]">
+              ایجاد، دعوت و ویرایش مشخصات اعضای خانواده
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdminOrOwner ? (
+              <button
+                type="button"
+                onClick={() => handleOpenAddMember('roster')}
+                className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer shadow-xs"
+              >
+                <Plus className="w-4 h-4" />
+                <span>افزودن عضو جدید</span>
+              </button>
+            ) : (
+              <span className="text-[11px] font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] px-3 py-1.5 rounded-xl">
+                فقط مدیر یا مالک خانه مجاز به افزودن و مدیریت اعضا است
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Compact Horizontal 4-Metric Members KPI Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-[var(--hy-border)]">
+          <div className="px-3 py-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] text-[var(--hy-text-muted)] truncate">کل اعضای ثبت‌شده</div>
+              <div className="text-sm font-bold text-[var(--hy-text)] tabular-nums">
+                {toPersianDigits(members.length)}{' '}
+                <span className="text-[10px] font-normal text-[var(--hy-text-subtle)]">نفر</span>
+              </div>
+            </div>
+            <div className="w-7 h-7 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] flex items-center justify-center text-[var(--hy-primary)] shrink-0">
+              <Users className="w-3.5 h-3.5" />
+            </div>
+          </div>
+
+          <div className="px-3 py-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] text-[var(--hy-text-muted)] truncate">مدیران و مالک</div>
+              <div className="text-sm font-bold text-[var(--hy-primary)] tabular-nums">
+                {toPersianDigits(adminCount)}{' '}
+                <span className="text-[10px] font-normal text-[var(--hy-text-subtle)]">نفر</span>
+              </div>
+            </div>
+            <div className="w-7 h-7 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] flex items-center justify-center text-[var(--hy-primary)] shrink-0">
+              <Shield className="w-3.5 h-3.5" />
+            </div>
+          </div>
+
+          <div className="px-3 py-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] text-[var(--hy-text-muted)] truncate">حساب‌های ورود فعال</div>
+              <div className="text-sm font-bold text-emerald-700 tabular-nums">
+                {toPersianDigits(activeAccountsCount)}{' '}
+                <span className="text-[10px] font-normal text-[var(--hy-text-subtle)]">حساب</span>
+              </div>
+            </div>
+            <div className="w-7 h-7 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] flex items-center justify-center text-emerald-700 shrink-0">
+              <UserCheck className="w-3.5 h-3.5" />
+            </div>
+          </div>
+
+          <div className="px-3 py-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] text-[var(--hy-text-muted)] truncate">کدهای دعوت فعال</div>
+              <div className="text-sm font-bold text-[var(--hy-text)] tabular-nums">
+                {toPersianDigits(invites.length)}{' '}
+                <span className="text-[10px] font-normal text-[var(--hy-text-subtle)]">دعوت‌نامه</span>
+              </div>
+            </div>
+            <div className="w-7 h-7 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] flex items-center justify-center text-[var(--hy-text-muted)] shrink-0">
+              <Link2 className="w-3.5 h-3.5" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Active Invites Summary Strip for Admins/Owner (Edit & Delete Enabled) */}
+      {isAdminOrOwner && invites.length > 0 && (
+        <div className="hy-card p-4 rounded-2xl space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--hy-text)]">
+              <Link2 className="w-4 h-4 text-[var(--hy-primary)]" />
+              <span>کدهای دعوت فعال ({toPersianDigits(invites.length)})</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleOpenAddMember('link')}
+              className="text-[11px] font-semibold text-[var(--hy-primary)] hover:underline cursor-pointer"
+            >
+              + صدور کد دعوت جدید
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {invites.map((inv) => (
+              <div
+                key={inv.code}
+                className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono font-bold text-[var(--hy-primary)] bg-[var(--hy-surface)] px-2 py-0.5 rounded border border-[var(--hy-border)] text-[11px]" dir="ltr">
+                      {inv.code}
+                    </span>
+                    <span className="font-bold text-[var(--hy-text)] text-[11px]">
+                      برای: {inv.invitedName || inv.relation || 'تعیین‌نشده'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-[var(--hy-text-muted)]">
+                    نقش: {ROLE_LABELS[inv.role]?.label || inv.role} · نسبت: {inv.relation} · ارسال‌کننده: {inv.createdByName}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInvite('code', inv)}
+                    className="px-2 py-1 text-[10px] font-semibold text-[var(--hy-text)] bg-[var(--hy-surface)] border border-[var(--hy-border)] hover:bg-[var(--hy-primary-soft)] rounded-lg cursor-pointer"
+                  >
+                    کپی کد
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInvite('link', inv)}
+                    className="hy-btn-soft px-2 py-1 text-[10px] font-semibold border border-[var(--hy-primary-soft-border)] rounded-lg cursor-pointer"
+                  >
+                    کپی لینک
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditInvite(inv)}
+                    className="p-1.5 text-[var(--hy-text-muted)] hover:text-[var(--hy-primary)] hover:bg-[var(--hy-surface)] rounded-lg cursor-pointer transition-colors"
+                    title="ویرایش دعوت‌نامه"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInviteToDelete(inv)}
+                    className="p-1.5 text-[var(--hy-text-muted)] hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                    title="حذف کد دعوت"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Family Members Roster — Single-Elevation Hairline Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {members.map((member) => {
+          const memberTasksCount = tasks.filter(
+            (t) =>
+              (t.assignedToMemberId === member.id || t.assignedToMemberId === 'all') &&
+              !t.isCompleted
+          ).length;
+          const linkedUser = findUserForMember(member);
+          const linkedUsername = linkedUser?.username || linkedUser?.identifier;
+
+          const isCurrentUserMember =
+            Boolean(
+              session?.name &&
+                member.name.trim().toLowerCase() === session.name.trim().toLowerCase()
+            ) ||
+            Boolean(
+              member.isCurrentUser &&
+                !members.some(
+                  (m) =>
+                    session?.name &&
+                    m.name.trim().toLowerCase() === session.name.trim().toLowerCase()
+                )
+            );
+
+          const isEmojiAvatar =
+            member.avatar &&
+            !member.avatar.startsWith('http') &&
+            !member.avatar.startsWith('/src') &&
+            !member.avatar.startsWith('data:');
+
+          return (
+            <div
+              key={member.id}
+              className="p-5 rounded-2xl border border-stone-300/80 bg-white shadow-xs flex flex-col justify-between gap-4 hover:border-stone-400 transition-colors"
+            >
+              {/* Member Top Header */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {isEmojiAvatar ? (
+                    <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-2xl shrink-0">
+                      {member.avatar}
+                    </div>
+                  ) : (
+                    <img
+                      src={
+                        member.avatar ||
+                        '/src/assets/images/homeyar_user_avatar_1794470077347.jpg'
+                      }
+                      alt={member.name}
+                      className="w-12 h-12 rounded-2xl object-cover border border-stone-200 shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-bold text-stone-900 text-sm truncate">
+                        {member.name}
+                      </h3>
+                      {isCurrentUserMember && (
+                        <span className="text-[10px] text-amber-900 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-semibold">
+                          شما
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-stone-500 mt-1 flex items-center gap-2">
+                      <span className="font-medium text-stone-700">{member.relation}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">عضویت {toPersianDigits(member.joinedDate)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <span
+                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border shrink-0 ${
+                    ROLE_LABELS[member.role]?.badgeClass || 'bg-stone-100'
+                  }`}
+                >
+                  {ROLE_LABELS[member.role]?.label || member.role}
+                </span>
+              </div>
+
+              {/* Two-Column Metric & Contact Row */}
+              <div className="grid grid-cols-2 gap-y-2.5 gap-x-4 pt-3 border-t border-stone-200/70 text-xs">
+                <div className="flex items-center gap-1.5 text-stone-600 min-w-0">
+                  <Phone className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                  <span className="tabular-nums truncate" dir="ltr">
+                    {member.phone || 'شماره ثبت نشده'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-stone-600 min-w-0 justify-end">
+                  <Mail className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                  <span className="font-mono text-[11px] truncate" dir="ltr">
+                    {member.email || '—'}
+                  </span>
+                </div>
+
+                <div className="text-[11px] text-stone-500">
+                  وظایف محول‌شده:{' '}
+                  <strong className="text-amber-900 tabular-nums">
+                    {toPersianDigits(memberTasksCount)} مورد
+                  </strong>
+                </div>
+
+                <div className="text-[11px] flex items-center justify-end gap-1">
+                  {linkedUsername ? (
+                    <span className="font-semibold text-emerald-700 flex items-center gap-1" dir="ltr">
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span className="font-mono">@{linkedUsername}</span>
+                    </span>
+                  ) : (
+                    <span className="text-stone-400">بدون حساب ورود</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer Controls */}
+              <div className="pt-3 border-t border-stone-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-stone-400">نقش:</span>
+                  <select
+                    value={member.role}
+                    disabled={!isAdminOrOwner}
+                    onChange={(e) =>
+                      onUpdateMember({ ...member, role: e.target.value as UserRole })
+                    }
+                    className="px-2 py-1 text-[11px] border border-stone-200 rounded-lg bg-stone-50 text-stone-700 cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="owner">مالک اصلی</option>
+                    <option value="admin">مدیر خانواده</option>
+                    <option value="member">عضو عادی</option>
+                    <option value="guest">مهمان</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {isAdminOrOwner && !isCurrentUserMember && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPasswordReset(member)}
+                      className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 hover:bg-amber-50 rounded-lg cursor-pointer transition-colors"
+                      title="تنظیم یا بازنشانی رمز عبور"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>رمز عبور</span>
+                    </button>
+                  )}
+
+                  {(isAdminOrOwner || isCurrentUserMember) && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditMember(member)}
+                      className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-stone-600 hover:text-amber-900 hover:bg-stone-100 rounded-lg cursor-pointer transition-colors"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>ویرایش</span>
+                    </button>
+                  )}
+
+                  {!isCurrentUserMember && isAdminOrOwner && (
+                    <button
+                      type="button"
+                      onClick={() => setMemberToDelete(member)}
+                      className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                      title="حذف از خانه"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Invite / Direct Registration / Add or Edit Member Modal */}
+      {isInviteModalOpen && (
+        <Modal
+          isOpen={true}
+          onClose={() => {
+            setIsInviteModalOpen(false);
+            setEditingMember(null);
+          }}
+          title={
+            editingMember
+              ? 'ویرایش مشخصات عضو خانواده'
+              : 'دعوت، ثبت‌نام مستقیم یا افزودن عضو'
+          }
+          description="می‌توانید لینک دعوت بفرستید، یا مستقیم برای عضو جدید حساب کاربری بسازید."
+          maxWidth="md"
+        >
+          <div className="space-y-4">
+            {!editingMember && (
+              <div
+                className={`grid ${
+                  isAdminOrOwner ? 'grid-cols-3' : 'grid-cols-2'
+                } gap-1.5 p-1 rounded-xl bg-stone-100 text-[11px] sm:text-xs font-semibold`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setInviteModalTab('link')}
+                  className={`py-2 px-1 rounded-lg transition-all cursor-pointer ${
+                    inviteModalTab === 'link'
+                      ? 'bg-white text-amber-900 shadow-xs'
+                      : 'text-stone-500 hover:text-stone-800'
+                  }`}
+                >
+                  لینک و کد دعوت
+                </button>
+                {isAdminOrOwner && (
+                  <button
+                    type="button"
+                    onClick={() => setInviteModalTab('direct_account')}
+                    className={`py-2 px-1 rounded-lg transition-all cursor-pointer ${
+                      inviteModalTab === 'direct_account'
+                        ? 'bg-white text-amber-900 shadow-xs'
+                        : 'text-stone-500 hover:text-stone-800'
+                    }`}
+                  >
+                    ثبت‌نام مستقیم
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setInviteModalTab('roster')}
+                  className={`py-2 px-1 rounded-lg transition-all cursor-pointer ${
+                    inviteModalTab === 'roster'
+                      ? 'bg-white text-amber-900 shadow-xs'
+                      : 'text-stone-500 hover:text-stone-800'
+                  }`}
+                >
+                  افزودن به لیست
+                </button>
+              </div>
+            )}
+
+            {inviteModalTab === 'link' && !editingMember ? (
+              <div className="space-y-4">
+                <form
+                  onSubmit={handleGenerateInviteLink}
+                  className="space-y-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        ساخته شده برای چه شخصی (نام دعوت‌شده)
+                      </label>
+                      <input
+                        type="text"
+                        onFocus={() => setFocusedField('invName')}
+                        onBlur={() => setFocusedField(null)}
+                        placeholder={focusedField === 'invName' ? '' : 'سارا محمدی'}
+                        value={inviteLinkForm.invitedName}
+                        onChange={(e) =>
+                          setInviteLinkForm({ ...inviteLinkForm, invitedName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white"
+                      />
+                    </div>
+                    <RelationSelector
+                      label="نسبت با شما"
+                      value={inviteLinkForm.relation}
+                      onChange={(rel) => setInviteLinkForm({ ...inviteLinkForm, relation: rel })}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      نقش کاربر پس از عضویت
+                    </label>
+                    <select
+                      value={inviteLinkForm.role}
+                      onChange={(e) =>
+                        setInviteLinkForm({ ...inviteLinkForm, role: e.target.value as UserRole })
+                      }
+                      className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                    >
+                      <option value="admin">مدیر خانواده (دسترسی ثبت و ویرایش)</option>
+                      <option value="member">عضو خانواده (دسترسی انجام وظایف و خریدها)</option>
+                      <option value="guest">مهمان (مشاهده محدود)</option>
+                    </select>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="hy-btn-primary w-full py-2 text-xs font-bold rounded-lg cursor-pointer"
+                  >
+                    ایجاد کد و لینک دعوت اختصاصی
+                  </button>
+                </form>
+
+                {latestInvite && (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="space-y-0.5">
+                        <span className="font-bold text-emerald-900 block">
+                          دعوت‌نامه از طرف «{latestInvite.createdByName}» آماده ارسال است
+                        </span>
+                        <span className="text-[11px] text-emerald-800 block">
+                          برای: {latestInvite.invitedName || latestInvite.relation || 'عضو جدید'}
+                        </span>
+                      </div>
+                      <span className="font-mono font-extrabold text-emerald-800 bg-white px-2.5 py-1 rounded-md border border-emerald-200 text-[11px]" dir="ltr">
+                        {latestInvite.code}
+                      </span>
+                    </div>
+
+                    <div
+                      className="p-2 rounded-lg bg-white border border-emerald-100 text-[11px] font-mono text-stone-600 break-all"
+                      dir="ltr"
+                    >
+                      {getInviteUrl(latestInvite.code)}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyInvite('code', latestInvite)}
+                        className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-900 font-semibold hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{inviteCopied === 'code' ? 'کد کپی شد ✓' : 'کپی کد دعوت'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyInvite('link', latestInvite)}
+                        className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800 cursor-pointer"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>{inviteCopied === 'link' ? 'لینک کپی شد ✓' : 'کپی لینک دعوت'}</span>
+                      </button>
+                    </div>
+
+                    {(() => {
+                      const inviteUrl = getInviteUrl(latestInvite.code);
+                      const inviteShareText = buildInviteShareMessage(latestInvite);
+                      const links = buildMessengerLinks(inviteShareText, inviteUrl);
+                      const handleShareMessenger = () => {
+                        copyMessengerText(inviteShareText);
+                        setMessengerCopiedMsg('متن دعوت‌نامه کپی شد — در پیام‌رسان Paste کنید ✓');
+                        window.setTimeout(() => setMessengerCopiedMsg(null), 3500);
+                      };
+                      return (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="grid grid-cols-3 gap-2">
+                            <a
+                              href={links.telegram}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={handleShareMessenger}
+                              className="text-center py-1.5 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 font-semibold text-[11px] transition-colors"
+                            >
+                              ارسال در تلگرام
+                            </a>
+                            <a
+                              href={links.bale}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={handleShareMessenger}
+                              className="text-center py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-semibold text-[11px] transition-colors"
+                            >
+                              ارسال در بله (کپی + بازکردن)
+                            </a>
+                            <a
+                              href={links.whatsapp}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={handleShareMessenger}
+                              className="text-center py-1.5 rounded-lg bg-green-100 hover:bg-green-200 text-green-900 font-semibold text-[11px] transition-colors"
+                            >
+                              ارسال در واتساپ
+                            </a>
+                          </div>
+                          {messengerCopiedMsg && (
+                            <div className="text-[11px] font-semibold text-emerald-800 text-center">
+                              {messengerCopiedMsg}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {invites.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[var(--hy-text-muted)]">
+                      کدهای دعوت فعال (ساخته‌شده برای اعضا):
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-1.5">
+                      {invites.map((inv) => (
+                        <div
+                          key={inv.code}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-[11px]"
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="font-mono font-bold text-[var(--hy-primary)]" dir="ltr">
+                              {inv.code}
+                            </span>
+                            <span className="text-[var(--hy-text-subtle)] mx-1.5">·</span>
+                            <span className="text-[var(--hy-text)] font-semibold">
+                              برای: {inv.invitedName || inv.relation}
+                            </span>
+                            <span className="text-[var(--hy-text-muted)] mr-1">
+                              ({ROLE_LABELS[inv.role]?.label})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyInvite('link', inv)}
+                              className="text-[var(--hy-primary)] hover:underline font-semibold cursor-pointer"
+                            >
+                              کپی لینک
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditInvite(inv)}
+                              className="p-1 text-[var(--hy-text-muted)] hover:text-[var(--hy-primary)] rounded cursor-pointer"
+                              title="ویرایش"
+                            >
+                              <Edit2 className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInviteToDelete(inv)}
+                              className="p-1 text-[var(--hy-text-muted)] hover:text-rose-600 rounded cursor-pointer"
+                              title="حذف"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-2 border-t border-stone-100">
+                  <button
+                    type="button"
+                    onClick={() => setIsInviteModalOpen(false)}
+                    className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                  >
+                    بستن
+                  </button>
+                </div>
+              </div>
+            ) : inviteModalTab === 'direct_account' && !editingMember ? (
+              <form onSubmit={handleDirectAccountRegisterSubmit} className="space-y-3.5">
+                {directRegError && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                    {directRegError}
+                  </div>
+                )}
+
+                {directRegSuccess && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1">
+                    <div className="font-bold">
+                      حساب کاربری «{directRegSuccess.name}» با موفقیت ساخته شد ✓
+                    </div>
+                    <div className="text-[11px]">
+                      نام کاربری: <span className="font-mono font-bold" dir="ltr">@{directRegSuccess.username}</span> · رمز اولیه:{' '}
+                      <span className="font-mono font-bold" dir="ltr">{directRegSuccess.password}</span>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    آواتار عضو
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-stone-50 border border-stone-200">
+                    {STICKER_AVATARS.map((sticker) => (
+                      <button
+                        key={sticker}
+                        type="button"
+                        onClick={() => setDirectRegForm({ ...directRegForm, avatar: sticker })}
+                        className={`w-8 h-8 text-base rounded-lg flex items-center justify-center transition-all cursor-pointer ${
+                          directRegForm.avatar === sticker
+                            ? 'bg-white border-2 border-amber-800 shadow-xs'
+                            : 'hover:bg-white/80'
+                        }`}
+                      >
+                        {sticker}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      نام و نام خانوادگی <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      onFocus={() => setFocusedField('dirName')}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder={focusedField === 'dirName' ? '' : 'سارا محمدی'}
+                      value={directRegForm.name}
+                      onChange={(e) => setDirectRegForm({ ...directRegForm, name: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                    />
+                  </div>
+                  <RelationSelector
+                    label="نسبت در خانه"
+                    value={directRegForm.relation}
+                    onChange={(rel) => setDirectRegForm({ ...directRegForm, relation: rel })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      نام کاربری (انگلیسی) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      dir="ltr"
+                      onFocus={() => setFocusedField('dirUsername')}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder={focusedField === 'dirUsername' ? '' : 'sara_mohammadi'}
+                      value={directRegForm.username}
+                      onChange={(e) =>
+                        setDirectRegForm({ ...directRegForm, username: e.target.value })
+                      }
+                      className={`w-full px-3 py-2 text-sm border rounded-lg text-left font-mono ${
+                        directUsernameHasInvalidChars || directUsernameSameAsName
+                          ? 'border-rose-400 bg-rose-50/40'
+                          : 'border-stone-200'
+                      }`}
+                    />
+                    {directUsernameHasInvalidChars && (
+                      <p className="text-[11px] text-rose-600 mt-1">
+                        فقط حروف و اعداد انگلیسی (بدون فاصله یا حروف فارسی) مجاز است.
+                      </p>
+                    )}
+                    {directUsernameSameAsName && (
+                      <p className="text-[11px] text-rose-600 mt-1">
+                        نام کاربری باید با نام نمایشی متفاوت باشد.
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      رمز عبور اولیه <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showDirectPassword ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        dir="ltr"
+                        onFocus={() => setFocusedField('dirPass')}
+                        onBlur={() => setFocusedField(null)}
+                        placeholder={focusedField === 'dirPass' ? '' : '••••'}
+                        value={directRegForm.password}
+                        onChange={(e) =>
+                          setDirectRegForm({ ...directRegForm, password: e.target.value })
+                        }
+                        className="w-full pl-9 pr-3 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowDirectPassword(!showDirectPassword)}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                        title={showDirectPassword ? 'مخفی کردن رمز' : 'نمایش رمز'}
+                      >
+                        {showDirectPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      شماره تماس یا ایمیل (اختیاری)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      onFocus={() => setFocusedField('dirContact')}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder={focusedField === 'dirContact' ? '' : '0912...'}
+                      value={directRegForm.contact}
+                      onChange={(e) =>
+                        setDirectRegForm({ ...directRegForm, contact: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      نقش دسترسی
+                    </label>
+                    <select
+                      value={directRegForm.role}
+                      onChange={(e) =>
+                        setDirectRegForm({ ...directRegForm, role: e.target.value as UserRole })
+                      }
+                      className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                    >
+                      <option value="admin">مدیر خانواده</option>
+                      <option value="member">عضو خانواده</option>
+                      <option value="guest">مهمان</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-100">
+                  <button
+                    type="button"
+                    onClick={() => setIsInviteModalOpen(false)}
+                    className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                  >
+                    بستن
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={directRegLoading}
+                    className="hy-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-60 rounded-lg cursor-pointer"
+                  >
+                    {directRegLoading ? 'در حال ثبت...' : 'ایجاد حساب و افزودن عضو'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleInviteOrUpdateSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                    تصویر یا آواتار عضو خانواده
+                  </label>
+
+                  <div className="flex items-center gap-3 mb-3">
+                    {memberForm.avatar &&
+                    !memberForm.avatar.startsWith('http') &&
+                    !memberForm.avatar.startsWith('/src') &&
+                    !memberForm.avatar.startsWith('data:') ? (
+                      <div className="w-14 h-14 rounded-2xl bg-amber-50 border-2 border-amber-300 flex items-center justify-center text-3xl shrink-0">
+                        {memberForm.avatar}
+                      </div>
+                    ) : (
+                      <img
+                        src={
+                          memberForm.avatar ||
+                          '/src/assets/images/homeyar_user_avatar_1794470077347.jpg'
+                        }
+                        alt="پیش‌نمایش"
+                        className="w-14 h-14 rounded-2xl object-cover border-2 border-amber-300 shrink-0"
+                      />
+                    )}
+
+                    <div className="space-y-1">
+                      <span className="text-xs text-stone-600 block">
+                        استیکر دلخواه را انتخاب یا عکس آپلود کنید:
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg cursor-pointer">
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>آپلود عکس</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="user"
+                          onChange={handleAvatarFileUpload}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-stone-50 border border-stone-200">
+                    {STICKER_AVATARS.map((sticker) => (
+                      <button
+                        key={sticker}
+                        type="button"
+                        onClick={() => setMemberForm({ ...memberForm, avatar: sticker })}
+                        className={`w-9 h-9 text-lg rounded-lg flex items-center justify-center transition-all cursor-pointer ${
+                          memberForm.avatar === sticker
+                            ? 'bg-white border-2 border-amber-800 shadow-xs scale-105'
+                            : 'hover:bg-white/80'
+                        }`}
+                      >
+                        {sticker}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    نام و نام خانوادگی <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={Boolean(editingMember && !isAdminOrOwner)}
+                    onFocus={() => setFocusedField('memName')}
+                    onBlur={() => setFocusedField(null)}
+                    placeholder={focusedField === 'memName' ? '' : 'سهراب رضایی'}
+                    value={memberForm.name || ''}
+                    onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
+                    className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400 disabled:bg-stone-100 disabled:text-stone-500"
+                  />
+                  {editingMember && !isAdminOrOwner && (
+                    <p className="text-[11px] text-stone-500 mt-1">
+                      تغییر نام و نقش دسترسی فقط توسط مدیر خانه امکان‌پذیر است؛ می‌توانید تصویر آواتار و اطلاعات تماس خود را ویرایش کنید.
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className={editingMember && !isAdminOrOwner ? 'pointer-events-none opacity-65' : ''}>
+                    <RelationSelector
+                      label="نسبت در خانواده"
+                      value={memberForm.relation || 'همسر'}
+                      onChange={(rel) => setMemberForm({ ...memberForm, relation: rel })}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      نقش و سطح دسترسی
+                    </label>
+                    <select
+                      value={memberForm.role}
+                      disabled={Boolean(!isAdminOrOwner)}
+                      onChange={(e) =>
+                        setMemberForm({ ...memberForm, role: e.target.value as UserRole })
+                      }
+                      className="w-full px-3.5 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer disabled:bg-stone-100 disabled:text-stone-500"
+                    >
+                      {editingMember?.role === 'owner' && <option value="owner">مالک اصلی</option>}
+                      <option value="admin">مدیر خانواده</option>
+                      <option value="member">عضو عادی</option>
+                      <option value="guest">مهمان</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      شماره موبایل
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      onFocus={() => setFocusedField('memPhone')}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder={focusedField === 'memPhone' ? '' : '09123456789'}
+                      value={memberForm.phone || ''}
+                      onChange={(e) => setMemberForm({ ...memberForm, phone: e.target.value })}
+                      className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      ایمیل (اختیاری)
+                    </label>
+                    <input
+                      type="email"
+                      dir="ltr"
+                      onFocus={() => setFocusedField('memEmail')}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder={focusedField === 'memEmail' ? '' : 'name@example.com'}
+                      value={memberForm.email || ''}
+                      onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
+                      className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsInviteModalOpen(false);
+                      setEditingMember(null);
+                    }}
+                    className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                  >
+                    انصراف
+                  </button>
+                  <button
+                    type="submit"
+                    className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    {editingMember ? 'ذخیره تغییرات مشخصات' : 'افزودن به لیست اعضا'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {/* Admin Reset Member Password Modal */}
+      {memberForPasswordReset && (
+        <Modal
+          isOpen={true}
+          onClose={() => setMemberForPasswordReset(null)}
+          title={`تغییر رمز عبور برای «${memberForPasswordReset.name}»`}
+          description="تنظیم نام کاربری انگلیسی و رمز عبور جدید برای ورود عضو به پنل."
+          maxWidth="sm"
+        >
+          <form onSubmit={handleAdminResetPasswordSubmit} className="space-y-4">
+            {resetError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                {resetError}
+              </div>
+            )}
+
+            {resetSuccessMsg && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs leading-relaxed">
+                {resetSuccessMsg}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                نام کاربری ورود (انگلیسی) <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                dir="ltr"
+                onFocus={() => setFocusedField('resetId')}
+                onBlur={() => setFocusedField(null)}
+                placeholder={focusedField === 'resetId' ? '' : 'sara_mohammadi'}
+                value={resetIdentifier}
+                onChange={(e) => setResetIdentifier(e.target.value)}
+                className={`w-full px-3.5 py-2 text-sm border rounded-lg text-left font-mono ${
+                  resetUsernameHasInvalidChars ? 'border-rose-400 bg-rose-50/40' : 'border-stone-200'
+                }`}
+              />
+              {resetUsernameHasInvalidChars && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  فقط حروف و اعداد انگلیسی مجاز است.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                رمز عبور جدید <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <input
+                  type={showResetPassword ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  dir="ltr"
+                  onFocus={() => setFocusedField('resetPass')}
+                  onBlur={() => setFocusedField(null)}
+                  placeholder={focusedField === 'resetPass' ? '' : '••••'}
+                  value={resetNewPassword}
+                  onChange={(e) => setResetNewPassword(e.target.value)}
+                  className="w-full pl-9 pr-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowResetPassword(!showResetPassword)}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                >
+                  {showResetPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-stone-100">
+              <button
+                type="button"
+                onClick={() => setMemberForPasswordReset(null)}
+                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+              >
+                بستن
+              </button>
+              <button
+                type="submit"
+                disabled={resetLoading}
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-60 rounded-lg cursor-pointer"
+              >
+                {resetLoading ? 'در حال ذخیره...' : 'ثبت رمز عبور جدید'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Edit Invite Modal */}
+      {editingInvite && (
+        <Modal
+          isOpen={true}
+          onClose={() => setEditingInvite(null)}
+          title="ویرایش مشخصات کد دعوت"
+          description={`کد دعوت: ${editingInvite.code}`}
+          maxWidth="sm"
+        >
+          <form onSubmit={handleSaveEditInvite} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                ساخته شده برای چه شخصی
+              </label>
+              <input
+                type="text"
+                value={editInviteForm.invitedName}
+                onChange={(e) =>
+                  setEditInviteForm({ ...editInviteForm, invitedName: e.target.value })
+                }
+                placeholder="نام فرد دعوت‌شده"
+                className="hy-input w-full px-3 py-2 text-xs rounded-xl"
+              />
+            </div>
+
+            <RelationSelector
+              label="نسبت در خانواده"
+              value={editInviteForm.relation}
+              onChange={(rel) => setEditInviteForm({ ...editInviteForm, relation: rel })}
+            />
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                نقش کاربر پس از عضویت
+              </label>
+              <select
+                value={editInviteForm.role}
+                onChange={(e) =>
+                  setEditInviteForm({ ...editInviteForm, role: e.target.value as UserRole })
+                }
+                className="hy-input w-full px-3 py-2 text-xs rounded-xl cursor-pointer"
+              >
+                <option value="admin">مدیر خانواده</option>
+                <option value="member">عضو خانواده</option>
+                <option value="guest">مهمان</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--hy-border)]">
+              <button
+                type="button"
+                onClick={() => setEditingInvite(null)}
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-xl cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                ذخیره تغییرات دعوت‌نامه
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Confirm Invite Delete */}
+      {inviteToDelete && (
+        <ConfirmDialog
+          isOpen={true}
+          onClose={() => setInviteToDelete(null)}
+          onConfirm={handleConfirmDeleteInvite}
+          title="حذف کد دعوت"
+          message={`آیا از حذف و ابطال کد دعوت «${inviteToDelete.code}»${
+            inviteToDelete.invitedName ? ` برای «${inviteToDelete.invitedName}»` : ''
+          } اطمینان دارید؟`}
+        />
+      )}
+
+      {/* Confirm Member Delete */}
+      {memberToDelete && (
+        <ConfirmDialog
+          isOpen={true}
+          onClose={() => setMemberToDelete(null)}
+          onConfirm={() => {
+            onDeleteMember(memberToDelete.id);
+            setMemberToDelete(null);
+          }}
+          title="حذف عضو از خانه"
+          message={`آیا از حذف دسترسی «${memberToDelete.name}» به این خانه اطمینان دارید؟`}
+        />
+      )}
+    </div>
+  );
+};

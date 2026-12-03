@@ -1,0 +1,1115 @@
+import React, { useState } from 'react';
+import {
+  AppLanguage,
+  Asset,
+  CustomThemeOverrides,
+  FinancialTransaction,
+  Home,
+  InventoryItem,
+  MonthlyBudget,
+  NotificationSettings,
+  NotificationSoundTone,
+  PanelTheme,
+  ShoppingItem,
+  TaskItem,
+  ThemeMode,
+  ThemeRadiusScale,
+  UtilityService,
+} from '../../types';
+import {
+  CUSTOM_PRIMARY_SWATCHES,
+  CUSTOM_SECONDARY_SWATCHES,
+  getThemeConfig,
+  PANEL_THEMES,
+  resolveIsDarkMode,
+} from '../../utils/theme';
+import { playNotificationSound } from '../../utils/notificationSound';
+import { exportHomeExcelReport } from '../../utils/exportReports';
+import { toPersianDigits } from '../../utils/formatters';
+import {
+  isEmbeddedIframe,
+  requestBrowserNotificationPermission,
+  triggerBrowserNotification,
+} from '../../services/storageService';
+import {
+  Palette,
+  Sun,
+  Moon,
+  Monitor,
+  Eye,
+  Check,
+  X,
+  Volume2,
+  VolumeX,
+  Bell,
+  RefreshCw,
+  Cloud,
+  FileSpreadsheet,
+  Trash2,
+  Sparkles,
+  CheckCircle2,
+  ShieldAlert,
+  SlidersHorizontal,
+  RotateCcw,
+  GraduationCap,
+  PlayCircle,
+  ExternalLink,
+  AlertTriangle,
+} from 'lucide-react';
+import { ONBOARDING_SECTIONS } from '../common/OnboardingTutorialModal';
+
+interface SettingsModuleProps {
+  language: AppLanguage;
+  activeTheme: PanelTheme;
+  activeThemeMode: ThemeMode;
+  activeCustomTheme: CustomThemeOverrides;
+  previewTheme: PanelTheme | null;
+  previewThemeMode: ThemeMode | null;
+  previewCustomTheme: CustomThemeOverrides | null;
+  onStartPreview: (theme: PanelTheme, mode: ThemeMode, custom?: CustomThemeOverrides) => void;
+  onCancelPreview: () => void;
+  onApplyTheme: (theme: PanelTheme, mode: ThemeMode, custom?: CustomThemeOverrides) => void;
+  onResetCustomTheme: () => void;
+  notificationSettings: NotificationSettings;
+  onUpdateNotificationSettings: (next: NotificationSettings) => void;
+  onboardingDismissed: boolean;
+  onToggleOnboardingDismissed: (dismissed: boolean) => void;
+  onOpenTutorial: (stepIndex?: number) => void;
+  currentHome: Home;
+  transactions: FinancialTransaction[];
+  budget?: MonthlyBudget;
+  utilities: UtilityService[];
+  shoppingItems: ShoppingItem[];
+  inventoryItems: InventoryItem[];
+  tasks: TaskItem[];
+  assets?: Asset[];
+  onOpenSyncModal: () => void;
+  onOpenResetConfirm: () => void;
+  onShowToast?: (msg: string) => void;
+}
+
+type SettingsTab = 'theme' | 'notifications' | 'data' | 'tutorial';
+
+const SOUND_TONES: Array<{
+  id: NotificationSoundTone;
+  labelFa: string;
+  labelEn: string;
+  descFa: string;
+  descEn: string;
+}> = [
+  {
+    id: 'chime',
+    labelFa: 'زنگ ملایم و گرم',
+    labelEn: 'Warm Chime',
+    descFa: 'آکورد دو‌نتی آرامش‌بخش',
+    descEn: 'Soft two-note chime',
+  },
+  {
+    id: 'bell',
+    labelFa: 'زنگ شفاف کریستالی',
+    labelEn: 'Crystal Bell',
+    descFa: 'اعلان رسا و شفاف',
+    descEn: 'Crisp high bell alert',
+  },
+  {
+    id: 'soft',
+    labelFa: 'پالس آرام',
+    labelEn: 'Gentle Pulse',
+    descFa: 'صدای کوتاه و بی‌مزاحمت',
+    descEn: 'Subtle single tap',
+  },
+  {
+    id: 'none',
+    labelFa: 'بی‌صدا',
+    labelEn: 'Silent',
+    descFa: 'بدون پخش صدا',
+    descEn: 'Visual only',
+  },
+];
+
+export const SettingsModule: React.FC<SettingsModuleProps> = ({
+  language,
+  activeTheme,
+  activeThemeMode,
+  activeCustomTheme,
+  previewTheme,
+  previewThemeMode,
+  previewCustomTheme,
+  onStartPreview,
+  onCancelPreview,
+  onApplyTheme,
+  onResetCustomTheme,
+  notificationSettings,
+  onUpdateNotificationSettings,
+  onboardingDismissed,
+  onToggleOnboardingDismissed,
+  onOpenTutorial,
+  currentHome,
+  transactions,
+  budget,
+  utilities,
+  shoppingItems,
+  inventoryItems,
+  tasks,
+  assets = [],
+  onOpenSyncModal,
+  onOpenResetConfirm,
+  onShowToast,
+}) => {
+  const isEn = language === 'en';
+  const [activeTab, setActiveTab] = useState<SettingsTab>('theme');
+
+  const effectiveTheme = previewTheme || activeTheme;
+  const effectiveMode = previewThemeMode || activeThemeMode;
+  const effectiveCustom = previewCustomTheme || activeCustomTheme;
+  const isPreviewing = Boolean(previewTheme || previewThemeMode || previewCustomTheme);
+  const hasCustomOverrides = Boolean(
+    effectiveCustom.primaryColor ||
+      effectiveCustom.secondaryColor ||
+      effectiveCustom.canvasColor ||
+      effectiveCustom.radiusScale
+  );
+
+  const activeThemeConfig = getThemeConfig(effectiveTheme);
+  const isDarkNow = resolveIsDarkMode(effectiveMode);
+  const activeThemePalette = isDarkNow
+    ? activeThemeConfig.darkPreview
+    : activeThemeConfig.lightPreview;
+
+  const CANVAS_SWATCHES = isDarkNow
+    ? [
+        { hex: '#111613', labelFa: 'سبز ذغالی' },
+        { hex: '#0B101B', labelFa: 'سرمه‌ای شب' },
+        { hex: '#171210', labelFa: 'قهوه‌ای تیره' },
+        { hex: '#0F172A', labelFa: 'ذغالی خنثی' },
+      ]
+    : [
+        { hex: '#F7F4EC', labelFa: 'کرم طبیعی' },
+        { hex: '#FAF4EB', labelFa: 'شن گرم' },
+        { hex: '#F2F7F8', labelFa: 'آبی شفاف' },
+        { hex: '#FFFFFF', labelFa: 'سفید خالص' },
+      ];
+
+  const handlePatchCustomTheme = (patch: Partial<CustomThemeOverrides>) => {
+    const nextCustom: CustomThemeOverrides = {
+      ...effectiveCustom,
+      ...patch,
+    };
+    onStartPreview(effectiveTheme, effectiveMode, nextCustom);
+  };
+
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<'idle' | 'checking' | 'latest' | 'ready'>('idle');
+  const [browserPerm, setBrowserPerm] = useState<string>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+  const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+  const embeddedFrame = isEmbeddedIframe();
+
+  const standaloneUrl =
+    typeof window !== 'undefined' ? window.location.href : '/';
+
+  const handleRequestBrowserPermission = async () => {
+    const result = await requestBrowserNotificationPermission();
+    setBrowserPerm(result.permission);
+    const msg = isEn ? result.messageEn : result.messageFa;
+    setNotifFeedback(msg);
+    onShowToast?.(msg);
+  };
+
+  const handleTestDesktopNotification = async () => {
+    await triggerBrowserNotification(
+      isEn ? 'HomeYar Desktop Alert Test' : 'آزمایش اعلان دسکتاپ خانه‌یار',
+      isEn
+        ? 'Background system notifications are working properly.'
+        : 'اعلان سیستمی مرورگر حتی در پس‌زمینه با موفقیت فعال است.',
+      { tag: 'homeyar_test_notif', data: { module: 'settings' } }
+    );
+    onShowToast?.(
+      isEn ? 'Test system notification sent.' : 'اعلان آزمایشی مرورگر ارسال شد.'
+    );
+  };
+
+  const handleCheckUpdates = async () => {
+    setUpdateCheckStatus('checking');
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            setUpdateCheckStatus('ready');
+            return;
+          }
+        }
+      }
+      setTimeout(() => {
+        setUpdateCheckStatus('latest');
+      }, 450);
+    } catch {
+      setUpdateCheckStatus('latest');
+    }
+  };
+
+  const handleExportExcel = () => {
+    exportHomeExcelReport({
+      home: currentHome,
+      language,
+      transactions,
+      budget,
+      utilities,
+      shoppingItems,
+      inventoryItems,
+      tasks,
+      assets,
+    });
+    onShowToast?.(isEn ? 'Excel report exported.' : 'فایل گزارش اکسل با موفقیت دانلود شد.');
+  };
+
+  const tabs: Array<{
+    id: SettingsTab;
+    icon: React.FC<{ className?: string }>;
+    labelFa: string;
+    labelEn: string;
+  }> = [
+    { id: 'theme', icon: Palette, labelFa: 'ظاهر و تم پنل', labelEn: 'Themes & Look' },
+    { id: 'notifications', icon: Bell, labelFa: 'اعلان و صدا', labelEn: 'Alerts & Sound' },
+    { id: 'data', icon: FileSpreadsheet, labelFa: 'اکسل، همگام‌سازی و دیتا', labelEn: 'Data & Sync' },
+    { id: 'tutorial', icon: GraduationCap, labelFa: 'آموزش بخش‌ها', labelEn: 'App Tour' },
+  ];
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-3.5 pb-12">
+      {/* Compact Header & Tab Switcher */}
+      <div className="hy-card p-3 sm:p-3.5 rounded-xl space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[var(--hy-primary-soft)] text-[var(--hy-primary)] flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-[var(--hy-text)] truncate">
+                {isEn ? 'Settings & Appearance' : 'تنظیمات و شخصی‌سازی پنل'}
+              </h2>
+              <p className="text-[11px] text-[var(--hy-text-muted)] truncate">
+                {isEn
+                  ? 'Compact theme presets, desktop alerts, Excel export, and tour'
+                  : 'تنظیم تم، رنگ‌ها، اعلان‌های دسکتاپ، خروجی اکسل و آموزش برنامه'}
+              </p>
+            </div>
+          </div>
+
+          {/* Appearance Mode Compact Segmented Switch */}
+          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] shrink-0">
+            {(
+              [
+                { id: 'light', icon: Sun, labelFa: 'روشن', labelEn: 'Light' },
+                { id: 'dark', icon: Moon, labelFa: 'تاریک', labelEn: 'Dark' },
+                { id: 'system', icon: Monitor, labelFa: 'خودکار', labelEn: 'Auto' },
+              ] as const
+            ).map((modeOpt) => {
+              const Icon = modeOpt.icon;
+              const isSelected = effectiveMode === modeOpt.id;
+              return (
+                <button
+                  key={modeOpt.id}
+                  type="button"
+                  onClick={() => {
+                    if (isPreviewing) {
+                      onStartPreview(effectiveTheme, modeOpt.id, effectiveCustom);
+                    } else {
+                      onApplyTheme(activeTheme, modeOpt.id, effectiveCustom);
+                    }
+                  }}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                    isSelected
+                      ? 'hy-btn-primary shadow-xs'
+                      : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{isEn ? modeOpt.labelEn : modeOpt.labelFa}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 4 Clean Sub-Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-[var(--hy-border)]">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  active
+                    ? 'hy-btn-soft border border-[var(--hy-primary-soft-border)] text-[var(--hy-primary)]'
+                    : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] hover:bg-[var(--hy-surface-muted)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? tab.labelEn : tab.labelFa}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Slim Preview Bar when Previewing */}
+      {isPreviewing && (
+        <div className="sticky top-16 z-30 px-3 py-2 rounded-xl bg-[var(--hy-surface-elevated)] border border-[var(--hy-primary)] shadow-md flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs">
+            <Eye className="w-4 h-4 text-[var(--hy-primary)] shrink-0" />
+            <span className="font-bold text-[var(--hy-text)]">
+              {isEn ? 'Live Preview Active' : 'پیش‌نمایش زنده فعال است'}
+            </span>
+            <span className="text-[11px] text-[var(--hy-text-muted)] hidden sm:inline">
+              {isEn ? '— click Apply to keep changes' : '— برای ذخیره نهایی دکمه اعمال را بزنید'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onCancelPreview}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+              <span>{isEn ? 'Cancel' : 'انصراف'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onApplyTheme(effectiveTheme, effectiveMode, effectiveCustom);
+                onShowToast?.(
+                  isEn ? 'Theme applied successfully.' : 'تم و تنظیمات ظاهری با موفقیت ذخیره شد.'
+                );
+              }}
+              className="hy-btn-primary flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shadow-xs"
+            >
+              <Check className="w-3 h-3" />
+              <span>{isEn ? 'Apply' : 'اعمال نهایی'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1: COMPACT THEME STUDIO */}
+      {activeTab === 'theme' && (
+        <div className="space-y-3.5">
+          {/* 6 Compact Preset Cards */}
+          <section className="hy-card p-3.5 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+                <h3 className="text-xs font-bold text-[var(--hy-text)]">
+                  {isEn ? '6 Panel Themes' : 'انتخاب سریع از ۶ تم اختصاصی'}
+                </h3>
+              </div>
+              <span className="text-[10px] text-[var(--hy-text-subtle)]">
+                {isEn ? 'Preview or apply with one click' : 'پیش‌نمایش یا اعمال فوری'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {PANEL_THEMES.map((themeItem) => {
+                const isPreviewCard = previewTheme === themeItem.id;
+                const isSavedCard = activeTheme === themeItem.id;
+                const darkSample = resolveIsDarkMode(effectiveMode);
+                const palette = darkSample ? themeItem.darkPreview : themeItem.lightPreview;
+
+                return (
+                  <div
+                    key={themeItem.id}
+                    className={`p-2 rounded-xl border bg-[var(--hy-surface-muted)] flex flex-col justify-between gap-2 transition-all ${
+                      isPreviewCard || isSavedCard
+                        ? 'border-[var(--hy-primary)] ring-1 ring-[var(--hy-primary)] bg-[var(--hy-surface-elevated)]'
+                        : 'border-[var(--hy-border)] hover:border-[var(--hy-border-strong)]'
+                    }`}
+                  >
+                    {/* Crisp Color Palette Strip */}
+                    <div
+                      className="h-7 rounded-lg overflow-hidden flex border"
+                      style={{ borderColor: `${palette.text}22` }}
+                    >
+                      <div className="flex-1" style={{ backgroundColor: palette.canvas }} />
+                      <div className="w-4" style={{ backgroundColor: palette.surface }} />
+                      <div className="w-3.5" style={{ backgroundColor: palette.secondary }} />
+                      <div className="w-4" style={{ backgroundColor: palette.primary }} />
+                    </div>
+
+                    {/* Title + Tiny Active Tag */}
+                    <div className="min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <h4 className="font-bold text-[11px] text-[var(--hy-text)] truncate">
+                          {isEn ? themeItem.labelEn : themeItem.labelFa}
+                        </h4>
+                        {(isSavedCard || isPreviewCard) && (
+                          <span
+                            className="text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0"
+                            style={{
+                              backgroundColor: isPreviewCard ? palette.secondary : palette.primary,
+                              color:
+                                !isPreviewCard && themeItem.id === 'midnight_luxury' && darkSample
+                                  ? '#101520'
+                                  : '#FFFFFF',
+                            }}
+                          >
+                            {isPreviewCard ? (isEn ? 'Prev' : 'نمایش') : isEn ? 'Active' : 'فعلی'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-[var(--hy-text-muted)] truncate mt-0.5">
+                        {isEn ? themeItem.taglineEn : themeItem.taglineFa}
+                      </p>
+                    </div>
+
+                    {/* Compact Actions */}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onStartPreview(themeItem.id, effectiveMode, effectiveCustom)}
+                        title={isEn ? 'Preview' : 'پیش‌نمایش'}
+                        className="px-2 py-1 rounded-md text-[10px] font-semibold bg-[var(--hy-surface)] border border-[var(--hy-border)] hover:border-[var(--hy-primary)] text-[var(--hy-text)] cursor-pointer transition-colors"
+                      >
+                        <Eye className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onApplyTheme(themeItem.id, effectiveMode, effectiveCustom);
+                          onShowToast?.(
+                            isEn
+                              ? `${themeItem.labelEn} applied.`
+                              : `تم «${themeItem.labelFa}» اعمال شد.`
+                          );
+                        }}
+                        className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold cursor-pointer transition-colors ${
+                          isSavedCard && !isPreviewing
+                            ? 'hy-btn-soft border border-[var(--hy-primary-soft-border)]'
+                            : 'hy-btn-primary'
+                        }`}
+                      >
+                        <Check className="w-2.5 h-2.5" />
+                        <span>
+                          {isSavedCard && !isPreviewing
+                            ? isEn
+                              ? 'Active'
+                              : 'فعال'
+                            : isEn
+                              ? 'Apply'
+                              : 'اعمال'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Compact Fine-Tune Color & Corner Strip */}
+          <section className="hy-card p-3.5 rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--hy-border)]">
+              <div className="flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+                <h3 className="text-xs font-bold text-[var(--hy-text)]">
+                  {isEn ? 'Quick Color & Radius Tweaks' : 'شخصی‌سازی رنگ و گردی کارت‌ها'}
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {hasCustomOverrides && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetCustomTheme();
+                      onShowToast?.(
+                        isEn ? 'Colors reset to defaults.' : 'رنگ‌ها به پیش‌فرض تم بازگشت.'
+                      );
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface-muted)] hover:bg-rose-50 hover:text-rose-700 text-[var(--hy-text-muted)] cursor-pointer transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{isEn ? 'Reset' : 'بازنشانی'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplyTheme(effectiveTheme, effectiveMode, effectiveCustom);
+                    onShowToast?.(
+                      isEn ? 'Customization saved.' : 'شخصی‌سازی ظاهری ذخیره و اعمال شد.'
+                    );
+                  }}
+                  className="hy-btn-primary flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shadow-xs"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>{isEn ? 'Save' : 'ذخیره تغییرات'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {/* Primary Color */}
+              <div className="p-2.5 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-bold text-[var(--hy-text)]">
+                    {isEn ? 'Primary Color' : 'رنگ اصلی'}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {effectiveCustom.primaryColor && (
+                      <button
+                        type="button"
+                        onClick={() => handlePatchCustomTheme({ primaryColor: undefined })}
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--hy-surface)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] border border-[var(--hy-border)] cursor-pointer"
+                      >
+                        {isEn ? 'Auto' : 'پیش‌فرض'}
+                      </button>
+                    )}
+                    <input
+                      type="color"
+                      aria-label={isEn ? 'Pick primary color' : 'انتخاب رنگ اصلی'}
+                      value={effectiveCustom.primaryColor || activeThemePalette.primary}
+                      onChange={(e) => handlePatchCustomTheme({ primaryColor: e.target.value })}
+                      className="w-5 h-5 rounded border border-[var(--hy-border-strong)] bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CUSTOM_PRIMARY_SWATCHES.map((sw) => {
+                    const isSelected =
+                      (effectiveCustom.primaryColor || '').toLowerCase() === sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        title={isEn ? sw.labelEn : sw.labelFa}
+                        onClick={() => handlePatchCustomTheme({ primaryColor: sw.hex })}
+                        className={`w-4 h-4 rounded-md cursor-pointer transition-transform ${
+                          isSelected ? 'ring-2 ring-offset-1 ring-[var(--hy-text)] scale-110' : 'hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Secondary Color */}
+              <div className="p-2.5 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-bold text-[var(--hy-text)]">
+                    {isEn ? 'Accent Color' : 'رنگ مکمل'}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {effectiveCustom.secondaryColor && (
+                      <button
+                        type="button"
+                        onClick={() => handlePatchCustomTheme({ secondaryColor: undefined })}
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--hy-surface)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] border border-[var(--hy-border)] cursor-pointer"
+                      >
+                        {isEn ? 'Auto' : 'پیش‌فرض'}
+                      </button>
+                    )}
+                    <input
+                      type="color"
+                      aria-label={isEn ? 'Pick secondary color' : 'انتخاب رنگ مکمل'}
+                      value={effectiveCustom.secondaryColor || activeThemePalette.secondary}
+                      onChange={(e) => handlePatchCustomTheme({ secondaryColor: e.target.value })}
+                      className="w-5 h-5 rounded border border-[var(--hy-border-strong)] bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CUSTOM_SECONDARY_SWATCHES.map((sw) => {
+                    const isSelected =
+                      (effectiveCustom.secondaryColor || '').toLowerCase() === sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        title={isEn ? sw.labelEn : sw.labelFa}
+                        onClick={() => handlePatchCustomTheme({ secondaryColor: sw.hex })}
+                        className={`w-4 h-4 rounded-md cursor-pointer transition-transform ${
+                          isSelected ? 'ring-2 ring-offset-1 ring-[var(--hy-text)] scale-110' : 'hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Canvas Tint */}
+              <div className="p-2.5 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-bold text-[var(--hy-text)]">
+                    {isEn ? 'Canvas Tint' : 'پس‌زمینه پنل'}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {effectiveCustom.canvasColor && (
+                      <button
+                        type="button"
+                        onClick={() => handlePatchCustomTheme({ canvasColor: undefined })}
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--hy-surface)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] border border-[var(--hy-border)] cursor-pointer"
+                      >
+                        {isEn ? 'Auto' : 'پیش‌فرض'}
+                      </button>
+                    )}
+                    <input
+                      type="color"
+                      aria-label={isEn ? 'Pick background color' : 'انتخاب رنگ پس‌زمینه'}
+                      value={effectiveCustom.canvasColor || activeThemePalette.canvas}
+                      onChange={(e) => handlePatchCustomTheme({ canvasColor: e.target.value })}
+                      className="w-5 h-5 rounded border border-[var(--hy-border-strong)] bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CANVAS_SWATCHES.map((sw) => {
+                    const isSelected =
+                      (effectiveCustom.canvasColor || '').toLowerCase() === sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        title={sw.labelFa}
+                        onClick={() => handlePatchCustomTheme({ canvasColor: sw.hex })}
+                        className={`w-4 h-4 rounded-md border border-[var(--hy-border-strong)] cursor-pointer transition-transform ${
+                          isSelected ? 'ring-2 ring-offset-1 ring-[var(--hy-text)] scale-110' : 'hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Corner Roundness */}
+              <div className="p-2.5 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-2">
+                <span className="block text-[11px] font-bold text-[var(--hy-text)]">
+                  {isEn ? 'Card Corners' : 'فرم گوشه کارت‌ها'}
+                </span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'compact', labelFa: 'کلاسیک', labelEn: 'Crisp' },
+                      { id: 'balanced', labelFa: 'متعادل', labelEn: 'Normal' },
+                      { id: 'rounded', labelFa: 'نرم', labelEn: 'Soft' },
+                    ] as Array<{ id: ThemeRadiusScale; labelFa: string; labelEn: string }>
+                  ).map((opt) => {
+                    const active = (effectiveCustom.radiusScale || 'balanced') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handlePatchCustomTheme({ radiusScale: opt.id })}
+                        className={`py-1 px-1.5 rounded-md text-[10px] font-semibold transition-all cursor-pointer ${
+                          active
+                            ? 'hy-btn-primary shadow-xs'
+                            : 'bg-[var(--hy-surface)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] border border-[var(--hy-border)]'
+                        }`}
+                      >
+                        {isEn ? opt.labelEn : opt.labelFa}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: NOTIFICATIONS & SOUND */}
+      {activeTab === 'notifications' && (
+        <div className="space-y-3.5">
+          {/* Desktop / Background Browser Notifications */}
+          <section className="hy-card p-4 rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[var(--hy-primary-soft)] text-[var(--hy-primary)] flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[var(--hy-text)]">
+                    {isEn
+                      ? 'Desktop & Background Browser Alerts'
+                      : 'اعلان دسکتاپ و پس‌زمینه مرورگر'}
+                  </h3>
+                  <p className="text-[11px] text-[var(--hy-text-muted)]">
+                    {isEn
+                      ? 'Get instant system popups when someone assigns you a task or shopping item, even in background tabs'
+                      : 'هنگام ثبت وظیفه یا خرید جدید توسط سایر اعضا، حتی در تب پس‌زمینه اعلان سیستمی دریافت کنید'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {browserPerm === 'granted' ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Active' : 'فعال است'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleTestDesktopNotification}
+                      className="hy-btn-primary px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                    >
+                      {isEn ? 'Send Test Alert' : 'ارسال اعلان آزمایشی'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleRequestBrowserPermission}
+                    disabled={browserPerm === 'unsupported'}
+                    className="hy-btn-primary flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>
+                      {isEn ? 'Enable Desktop Alerts' : 'فعال‌سازی اعلان دسکتاپ'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Clear Iframe / Blocked Guidance */}
+            {(embeddedFrame && browserPerm !== 'granted') && (
+              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-start gap-2 text-[11px] text-[var(--hy-text)] min-w-0 flex-1">
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold">
+                      {isEn
+                        ? 'Embedded preview blocks desktop permission prompts'
+                        : 'محدودیت پیش‌نمایش داخلی مرورگر'}
+                    </div>
+                    <p className="text-[var(--hy-text-muted)] mt-0.5">
+                      {isEn
+                        ? 'Open HomeYar in a standalone browser tab to grant notification permission.'
+                        : 'مرورگرها درون قاب پیش‌نمایش اجازه نمایش اعلان دسکتاپ نمی‌دهند. برای فعال‌سازی دائمی، برنامه را در تب مستقل باز کنید.'}
+                    </p>
+                  </div>
+                </div>
+
+                <a
+                  href={standaloneUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white shrink-0 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Open Standalone Tab' : 'باز کردن در تب مستقل'}</span>
+                </a>
+              </div>
+            )}
+
+            {notifFeedback && browserPerm !== 'granted' && !embeddedFrame && (
+              <div className="px-3 py-2 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-[11px] text-[var(--hy-text-muted)]">
+                {notifFeedback}
+              </div>
+            )}
+          </section>
+
+          {/* Compact Sound Settings */}
+          <section className="hy-card p-4 rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--hy-border)]">
+              <div className="flex items-center gap-2">
+                {notificationSettings.soundEnabled ? (
+                  <Volume2 className="w-4 h-4 text-[var(--hy-primary)]" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-[var(--hy-text-subtle)]" />
+                )}
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[var(--hy-text)]">
+                    {isEn ? 'Alert Sound & Tone' : 'صدای اعلان و پاپاپ'}
+                  </h3>
+                  <p className="text-[11px] text-[var(--hy-text-muted)]">
+                    {isEn ? 'Audio chime played on incoming items' : 'انتخاب زنگ هنگام دریافت وظیفه یا خرید جدید'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    playNotificationSound(
+                      notificationSettings.tone === 'none' ? 'chime' : notificationSettings.tone,
+                      true
+                    )
+                  }
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text)] cursor-pointer"
+                >
+                  <Volume2 className="w-3 h-3 text-[var(--hy-primary)]" />
+                  <span>{isEn ? 'Test' : 'تست صدا'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateNotificationSettings({
+                      ...notificationSettings,
+                      soundEnabled: !notificationSettings.soundEnabled,
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                    notificationSettings.soundEnabled
+                      ? 'hy-btn-primary'
+                      : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)]'
+                  }`}
+                >
+                  {notificationSettings.soundEnabled
+                    ? isEn
+                      ? 'On'
+                      : 'صدا فعال'
+                    : isEn
+                      ? 'Muted'
+                      : 'بی‌صدا'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {SOUND_TONES.map((tone) => {
+                const selected = notificationSettings.tone === tone.id;
+                return (
+                  <button
+                    key={tone.id}
+                    type="button"
+                    onClick={() => {
+                      onUpdateNotificationSettings({
+                        ...notificationSettings,
+                        tone: tone.id,
+                        soundEnabled: tone.id !== 'none',
+                      });
+                      if (tone.id !== 'none') {
+                        playNotificationSound(tone.id, true);
+                      }
+                    }}
+                    className={`p-2.5 rounded-lg border text-start transition-all cursor-pointer ${
+                      selected
+                        ? 'bg-[var(--hy-primary-soft)] border-[var(--hy-primary-soft-border)]'
+                        : 'bg-[var(--hy-surface-muted)] border-[var(--hy-border)] hover:border-[var(--hy-border-strong)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-[var(--hy-text)] truncate">
+                        {isEn ? tone.labelEn : tone.labelFa}
+                      </span>
+                      {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[var(--hy-primary)] shrink-0" />}
+                    </div>
+                    <div className="text-[10px] text-[var(--hy-text-muted)] mt-0.5 truncate">
+                      {isEn ? tone.descEn : tone.descFa}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: EXCEL EXPORT, SYNC & DANGER ZONE */}
+      {activeTab === 'data' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* Excel Export */}
+          <div className="hy-card p-4 rounded-xl flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-xs sm:text-sm font-bold text-[var(--hy-text)]">
+                {isEn ? 'Excel Report Export' : 'خروجی اکسل اطلاعات خانه'}
+              </h3>
+              <p className="text-[11px] text-[var(--hy-text-muted)]">
+                {isEn
+                  ? 'Export transactions, bills, shopping, inventory, tasks, and assets in one workbook'
+                  : 'گزارش چندبرگه از تراکنش‌ها، قبوض، لیست خرید، انبارک‌ها، وظایف و اموال'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-[#FFFFFF] cursor-pointer shadow-xs transition-colors"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Export Excel (.xlsx)' : 'دانلود فایل اکسل (.xlsx)'}</span>
+            </button>
+          </div>
+
+          {/* Updates & Sync */}
+          <div className="hy-card p-4 rounded-xl flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs sm:text-sm font-bold text-[var(--hy-text)]">
+                  {isEn ? 'Updates & Cloud Sync' : 'بروزرسانی و همگام‌سازی'}
+                </h3>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded hy-btn-soft tabular-nums">
+                  {isEn ? 'v2.0' : `نسخه ${toPersianDigits('2.0')}`}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--hy-text-muted)]">
+                {updateCheckStatus === 'latest'
+                  ? isEn
+                    ? 'You are using the latest version.'
+                    : 'برنامه روی آخرین نسخه است.'
+                  : updateCheckStatus === 'ready'
+                    ? isEn
+                      ? 'Update ready! Reload to apply.'
+                      : 'نسخه جدید آماده است؛ صفحه را بارگذاری کنید.'
+                    : isEn
+                      ? 'Check app version or inspect offline sync queue.'
+                      : 'بررسی نسخه وب‌اپ و مشاهده صف همگام‌سازی ابری'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCheckUpdates}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text)] cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${updateCheckStatus === 'checking' ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {updateCheckStatus === 'checking'
+                    ? isEn
+                      ? 'Checking...'
+                      : 'در حال بررسی...'
+                    : isEn
+                      ? 'Check Updates'
+                      : 'بررسی بروزرسانی'}
+                </span>
+              </button>
+
+              {updateCheckStatus === 'ready' && (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="hy-btn-primary px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                >
+                  {isEn ? 'Reload' : 'اعمال نسخه'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onOpenSyncModal}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text)] cursor-pointer"
+              >
+                <Cloud className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+                <span>{isEn ? 'Sync Status' : 'وضعیت همگام‌سازی'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Danger Zone: Clear All Data */}
+          <div className="md:col-span-2 p-3.5 rounded-xl border border-rose-300 bg-rose-50/70 dark:bg-rose-950/25 dark:border-rose-800/60 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-rose-900 dark:text-rose-200">
+                  {isEn ? 'Reset & Clear All App Data' : 'پاک‌سازی کامل تمامی داده‌های برنامه'}
+                </div>
+                <div className="text-[11px] text-rose-700 dark:text-rose-300/80">
+                  {isEn
+                    ? 'Deletes all transactions, tasks, shopping, inventory, and assets to start fresh.'
+                    : 'تمام تراکنش‌ها، وظایف، لیست خرید، انبارک‌ها و اموال حذف و پنل خام می‌شود.'}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenResetConfirm}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-[#FFFFFF] cursor-pointer shrink-0 shadow-xs"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Clear All Data' : 'پاک کردن تمام دیتاها'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: APP TUTORIAL & MOTION GUIDE */}
+      {activeTab === 'tutorial' && (
+        <section className="hy-card p-4 rounded-xl space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[var(--hy-border)]">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-[var(--hy-primary-soft)] text-[var(--hy-primary)] flex items-center justify-center shrink-0">
+                <GraduationCap className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-[var(--hy-text)]">
+                  {isEn ? 'Interactive Motion Tour' : 'آموزش و راهنمای موشن بخش‌های برنامه'}
+                </h3>
+                <p className="text-[11px] text-[var(--hy-text-muted)]">
+                  {isEn
+                    ? 'Replay the interactive walkthrough for all sections anytime'
+                    : 'مشاهده مجدد راهنمای هر بخش یا اجرای کامل آموزش'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-[11px] font-medium text-[var(--hy-text)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={!onboardingDismissed}
+                  onChange={(e) => onToggleOnboardingDismissed(!e.target.checked)}
+                  className="w-3.5 h-3.5 rounded accent-[var(--hy-primary)] cursor-pointer"
+                />
+                <span>
+                  {isEn ? 'Show on login' : 'نمایش هنگام ورود'}
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => onOpenTutorial(0)}
+                className="hy-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap"
+              >
+                <PlayCircle className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Start Full Tour' : 'شروع آموزش کامل'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            {ONBOARDING_SECTIONS.map((sec, idx) => {
+              const SecIcon = sec.icon;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => onOpenTutorial(idx)}
+                  className="p-2.5 rounded-lg border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] hover:border-[var(--hy-primary-soft-border)] transition-colors text-start flex items-center gap-2 cursor-pointer"
+                >
+                  <div className="w-7 h-7 rounded-md bg-[var(--hy-surface-elevated)] border border-[var(--hy-border)] text-[var(--hy-primary)] flex items-center justify-center shrink-0">
+                    <SecIcon className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-mono text-[var(--hy-text-muted)] tabular-nums">
+                      {isEn
+                        ? `#${String(idx + 1).padStart(2, '0')}`
+                        : `بخش ${toPersianDigits(String(idx + 1).padStart(2, '0'))}`}
+                    </div>
+                    <div className="text-[11px] font-bold text-[var(--hy-text)] truncate">
+                      {isEn ? sec.titleEn : sec.titleFa}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};
