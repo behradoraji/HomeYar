@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Home,
@@ -33,14 +33,13 @@ import {
   CustomThemeOverrides,
   NotificationSettings,
   RecurringTemplate,
+  SecuritySettings,
 } from './types';
-import { WifiOff } from 'lucide-react';
+import { WifiOff, Clock, LogOut } from 'lucide-react';
 import {
   initStorage,
   subscribeToStorage,
-  getHomes,
   getHomesForSession,
-  getActiveHome,
   getActiveHomeId,
   setActiveHomeId,
   getAssetsByHome,
@@ -112,6 +111,8 @@ import {
   addNotification,
   ingestIncomingNotification,
   triggerBrowserNotification,
+  markNotificationRead,
+  markAllNotificationsRead,
   clearNotifications,
   reassignShoppingRecipient,
   resetAllDemoData,
@@ -128,6 +129,9 @@ import {
   setCustomThemeOverrides,
   getNotificationSettings,
   setNotificationSettings,
+  getSecuritySettings,
+  setSecuritySettings,
+  STORAGE_KEYS,
   isOnboardingDismissed,
   setOnboardingDismissed,
   getRecurringTemplatesByHome,
@@ -137,12 +141,21 @@ import {
   processDueRecurringTemplates,
   syncVehicleAndDocumentAlerts,
   pullServerSyncBundle,
+  subscribeToSessionExpired,
+  validateServerSession,
+  resolveInteractiveSessionRefresh,
+  registerMemberAccountByAdmin,
 } from './services/storageService';
 import { getDaysUntilPersianDate } from './utils/persianDate';
 import { toPersianDigits } from './utils/formatters';
 import { applyDocumentLanguage, UI_TEXT } from './utils/i18n';
 import { applyPanelTheme } from './utils/theme';
 import { playNotificationSound } from './utils/notificationSound';
+import {
+  getAudioAlertConfig,
+  playProfileAudioAlert,
+  playSequentialAudioAlerts,
+} from './utils/customAudioAlert';
 import { initFirebaseSync } from './services/firebaseSyncService';
 import {
   normalizeMemberName,
@@ -160,6 +173,7 @@ import {
 
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
+import { MobileBottomNav } from './components/common/MobileBottomNav';
 import { CreateHomeModal } from './components/common/CreateHomeModal';
 import { EditAccountModal } from './components/common/EditAccountModal';
 import { DataWipeVerifyModal } from './components/common/DataWipeVerifyModal';
@@ -167,22 +181,55 @@ import { OfflineSyncModal } from './components/common/OfflineSyncModal';
 import { AuthGate } from './components/common/AuthGate';
 import { SideNotificationPopup } from './components/common/SideNotificationPopup';
 import { OnboardingTutorialModal } from './components/common/OnboardingTutorialModal';
+import { SessionRefreshModal } from './components/common/SessionRefreshModal';
+import { FloatingAssistantWidget } from './components/common/FloatingAssistantWidget';
+import { SkeletonLoader } from './components/common/SkeletonLoader';
 
-import { DashboardModule } from './components/modules/DashboardModule';
-import { AssetsModule } from './components/modules/AssetsModule';
-import { MaintenanceModule } from './components/modules/MaintenanceModule';
-import { FinanceModule } from './components/modules/FinanceModule';
-import { InstallmentsModule } from './components/modules/InstallmentsModule';
-import { ForecastModule } from './components/modules/ForecastModule';
-import { VehiclesModule } from './components/modules/VehiclesModule';
-import { DocumentsModule } from './components/modules/DocumentsModule';
-import { FamilyModule } from './components/modules/FamilyModule';
-import { TasksModule } from './components/modules/TasksModule';
-import { ShoppingModule } from './components/modules/ShoppingModule';
-import { ServicesModule } from './components/modules/ServicesModule';
-import { RemindersModule } from './components/modules/RemindersModule';
-import { AssistantModule } from './components/modules/AssistantModule';
-import { SettingsModule } from './components/modules/SettingsModule';
+const DashboardModule = lazy(() =>
+  import('./components/modules/DashboardModule').then((m) => ({ default: m.DashboardModule }))
+);
+const AssetsModule = lazy(() =>
+  import('./components/modules/AssetsModule').then((m) => ({ default: m.AssetsModule }))
+);
+const MaintenanceModule = lazy(() =>
+  import('./components/modules/MaintenanceModule').then((m) => ({ default: m.MaintenanceModule }))
+);
+const FinanceModule = lazy(() =>
+  import('./components/modules/FinanceModule').then((m) => ({ default: m.FinanceModule }))
+);
+const InstallmentsModule = lazy(() =>
+  import('./components/modules/InstallmentsModule').then((m) => ({ default: m.InstallmentsModule }))
+);
+const ForecastModule = lazy(() =>
+  import('./components/modules/ForecastModule').then((m) => ({ default: m.ForecastModule }))
+);
+const VehiclesModule = lazy(() =>
+  import('./components/modules/VehiclesModule').then((m) => ({ default: m.VehiclesModule }))
+);
+const DocumentsModule = lazy(() =>
+  import('./components/modules/DocumentsModule').then((m) => ({ default: m.DocumentsModule }))
+);
+const FamilyModule = lazy(() =>
+  import('./components/modules/FamilyModule').then((m) => ({ default: m.FamilyModule }))
+);
+const TasksModule = lazy(() =>
+  import('./components/modules/TasksModule').then((m) => ({ default: m.TasksModule }))
+);
+const ShoppingModule = lazy(() =>
+  import('./components/modules/ShoppingModule').then((m) => ({ default: m.ShoppingModule }))
+);
+const ServicesModule = lazy(() =>
+  import('./components/modules/ServicesModule').then((m) => ({ default: m.ServicesModule }))
+);
+const RemindersModule = lazy(() =>
+  import('./components/modules/RemindersModule').then((m) => ({ default: m.RemindersModule }))
+);
+const AssistantModule = lazy(() =>
+  import('./components/modules/AssistantModule').then((m) => ({ default: m.AssistantModule }))
+);
+const SettingsModule = lazy(() =>
+  import('./components/modules/SettingsModule').then((m) => ({ default: m.SettingsModule }))
+);
 
 export default function App() {
   const [isInitialized, setIsInitialized] = useState(false);
@@ -212,10 +259,13 @@ export default function App() {
   const [deepLinkTarget, setDeepLinkTarget] = useState<NavigationDeepLink | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isCreateHomeModalOpen, setIsCreateHomeModalOpen] = useState(false);
+  const [createHomeModalTab, setCreateHomeModalTab] = useState<'create' | 'join'>('create');
+  const [joinInviteCode, setJoinInviteCode] = useState('');
   const [editingHome, setEditingHome] = useState<Home | null>(null);
   const [isEditAccountModalOpen, setIsEditAccountModalOpen] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [isSessionRefreshOpen, setIsSessionRefreshOpen] = useState(false);
   const [onboardingDismissed, setOnboardingDismissedState] = useState<boolean>(() =>
     isOnboardingDismissed(getAuthSession()?.userId)
   );
@@ -247,6 +297,12 @@ export default function App() {
   const [calendarNotes, setCalendarNotes] = useState<CalendarNote[]>([]);
   const [recurringTemplates, setRecurringTemplates] = useState<RecurringTemplate[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [securitySettings, setSecuritySettingsState] = useState<SecuritySettings>(() =>
+    getSecuritySettings()
+  );
+  const [idleWarningRemainingSec, setIdleWarningRemainingSec] = useState<number | null>(null);
+  const idleWarningSentRef = useRef<boolean>(false);
+  const lastActivityAtRef = useRef<number>(Date.now());
   const [popupNotifications, setPopupNotifications] = useState<AppNotification[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -258,7 +314,7 @@ export default function App() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 4000);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3500);
   };
 
   const navigateToModule = (
@@ -370,16 +426,45 @@ export default function App() {
       setThemeModeState(getAppThemeMode());
       setCustomThemeState(getCustomThemeOverrides());
       setNotificationSettingsState(getNotificationSettings());
+      setSecuritySettingsState(getSecuritySettings());
     });
     const unsubscribeSync = subscribeToSyncState(() => {
       setSyncSnapshot(getOfflineSyncSnapshot());
     });
     const unsubscribeFirebase = initFirebaseSync();
+    const unsubscribeSessionExpired = subscribeToSessionExpired(() => {
+      if (getAuthSession()) {
+        setIsSessionRefreshOpen(true);
+      }
+    });
+
+    const handleCrossTabAuthSync = (ev: StorageEvent) => {
+      if (ev.key === STORAGE_KEYS.AUTH_SESSION) {
+        const nextSession = getAuthSession();
+        setAuthSession(nextSession);
+        setIsSessionRefreshOpen(false);
+        setIdleWarningRemainingSec(null);
+        loadActiveHomeData(nextSession);
+      } else if (ev.key === STORAGE_KEYS.SECURITY_SETTINGS) {
+        setSecuritySettingsState(getSecuritySettings());
+      }
+    };
+    window.addEventListener('storage', handleCrossTabAuthSync);
+
+    if (getAuthSession()) {
+      void validateServerSession().then((status) => {
+        if (status === 'expired' && getAuthSession()) {
+          setIsSessionRefreshOpen(true);
+        }
+      });
+    }
 
     return () => {
+      window.removeEventListener('storage', handleCrossTabAuthSync);
       unsubscribe();
       unsubscribeSync();
       unsubscribeFirebase();
+      unsubscribeSessionExpired();
     };
   }, []);
 
@@ -465,7 +550,7 @@ export default function App() {
       }
       popupTimersRef.current[notif.id] = window.setTimeout(() => {
         dismissPopup(notif.id);
-      }, 9500);
+      }, 4500);
 
       if (fireSystemNotif) {
         const fallbackTargetMod: NavigationModule | undefined =
@@ -507,7 +592,28 @@ export default function App() {
 
         const currentNotifSettings = notifSettingsRef.current;
         if (currentNotifSettings.soundEnabled && currentNotifSettings.tone !== 'none') {
-          playNotificationSound(currentNotifSettings.tone);
+          const audioCfg = getAudioAlertConfig(currentHome.id);
+          if (
+            (notif.type === 'bill_due' || notif.targetModule === 'services') &&
+            audioCfg.billsMode === 'custom'
+          ) {
+            void playProfileAudioAlert({
+              homeId: currentHome.id,
+              scope: 'bills',
+              itemId: notif.targetItemId,
+            });
+          } else if (
+            notif.targetModule === 'installments' &&
+            audioCfg.installmentsMode === 'custom'
+          ) {
+            void playProfileAudioAlert({
+              homeId: currentHome.id,
+              scope: 'installments',
+              itemId: notif.targetItemId,
+            });
+          } else {
+            playNotificationSound(currentNotifSettings.tone);
+          }
         }
       }
     };
@@ -681,6 +787,9 @@ export default function App() {
     const dueBills = utilities.filter(
       (u) => u.paymentStatus !== 'paid' && getDaysUntilPersianDate(u.dueDate) <= 3
     );
+    const dueInstallments = installments.filter(
+      (inst) => inst.status === 'active' && getDaysUntilPersianDate(inst.nextDueDate) <= 3
+    );
     const dueTasks = tasks.filter(
       (t) => !t.isCompleted && getDaysUntilPersianDate(t.dueDate) <= 1
     );
@@ -688,7 +797,7 @@ export default function App() {
       (s) => getDaysUntilPersianDate(s.nextDueDate) <= 3
     );
 
-    const totalDue = dueBills.length + dueTasks.length + dueSchedules.length;
+    const totalDue = dueBills.length + dueInstallments.length + dueTasks.length + dueSchedules.length;
     if (totalDue > 0) {
       const managers = familyMembers
         .filter((m) => m.role === 'owner' || m.role === 'admin')
@@ -698,10 +807,28 @@ export default function App() {
       addNotification({
         homeId: currentHome.id,
         title: `پیام به مدیر: ${toPersianDigits(totalDue)} مورد در موعد سررسید`,
-        message: `${toPersianDigits(dueBills.length)} قبض، ${toPersianDigits(dueTasks.length)} وظیفه و ${toPersianDigits(dueSchedules.length)} سرویس دوره‌ای نزدیک سررسید هستند. از بخش یادآورها می‌توانید شخص مسئول دریافت نوتیف را تعیین کنید.`,
+        message: `${toPersianDigits(dueBills.length)} قبض، ${toPersianDigits(dueInstallments.length)} قسط، ${toPersianDigits(dueTasks.length)} وظیفه و ${toPersianDigits(dueSchedules.length)} سرویس دوره‌ای نزدیک سررسید هستند. از بخش یادآورها می‌توانید شخص مسئول دریافت نوتیف را تعیین کنید.`,
         targetMemberName: managerTarget,
         type: 'due_alert',
       });
+
+      const audioCfg = getAudioAlertConfig(currentHome.id);
+      if (
+        audioCfg.autoPlayOnDueLogin &&
+        notifSettingsRef.current.soundEnabled &&
+        notifSettingsRef.current.tone !== 'none'
+      ) {
+        const audioQueue: Array<{ scope: 'bills' | 'installments'; itemId?: string }> = [];
+        if (dueBills.length > 0 && audioCfg.billsMode === 'custom') {
+          audioQueue.push({ scope: 'bills', itemId: dueBills[0].id });
+        }
+        if (dueInstallments.length > 0 && audioCfg.installmentsMode === 'custom') {
+          audioQueue.push({ scope: 'installments', itemId: dueInstallments[0].id });
+        }
+        if (audioQueue.length > 0) {
+          playSequentialAudioAlerts(currentHome.id, audioQueue);
+        }
+      }
     }
 
     const expiringAssets = assets.filter((a) => {
@@ -731,7 +858,7 @@ export default function App() {
       );
     }
     syncVehicleAndDocumentAlerts(currentHome.id);
-  }, [isInitialized, currentHome, utilities, tasks, schedules, assets, familyMembers]);
+  }, [isInitialized, currentHome, utilities, installments, tasks, schedules, assets, familyMembers]);
 
   const handleSelectHome = (homeId: string) => {
     setActiveHomeId(homeId);
@@ -785,13 +912,161 @@ export default function App() {
     setNotificationSettingsState(next);
   };
 
-  const handleLogout = () => {
+  const handleUpdateSecuritySettings = (next: SecuritySettings) => {
+    setSecuritySettings(next);
+    setSecuritySettingsState(next);
+    lastActivityAtRef.current = Date.now();
+    idleWarningSentRef.current = false;
+    setIdleWarningRemainingSec(null);
+  };
+
+  const handleLogout = (reason?: 'idle') => {
+    Object.values(popupTimersRef.current).forEach((timerId) => {
+      window.clearTimeout(timerId);
+    });
+    popupTimersRef.current = {};
+    setPopupNotifications([]);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage(null);
+    setIsSessionRefreshOpen(false);
+    setIdleWarningRemainingSec(null);
+    idleWarningSentRef.current = false;
+    resolveInteractiveSessionRefresh(null);
     shownOnboardingSessionRef.current = null;
+    knownNotifIdsRef.current = null;
+    checkedDueHomeIdsRef.current.clear();
     setIsOnboardingOpen(false);
     logoutAccount();
     setAuthSession(null);
     loadActiveHomeData(null);
+    if (reason === 'idle') {
+      showToast(
+        language === 'en'
+          ? 'Signed out automatically due to inactivity.'
+          : 'به دلیل عدم فعالیت، به صورت خودکار از برنامه خارج شدید.'
+      );
+    }
   };
+
+  // Inactivity Auto-Logout Engine with Pre-Logout Notification & Countdown Prompt
+  useEffect(() => {
+    if (!isInitialized || !authSession || securitySettings.idleLogoutMinutes <= 0) {
+      setIdleWarningRemainingSec(null);
+      idleWarningSentRef.current = false;
+      return;
+    }
+
+    const totalIdleMs = securitySettings.idleLogoutMinutes * 60 * 1000;
+    const warningLeadMs = Math.min(
+      Math.max(10_000, securitySettings.idleWarningSeconds * 1000),
+      Math.max(10_000, Math.floor(totalIdleMs * 0.5))
+    );
+    lastActivityAtRef.current = Date.now();
+    idleWarningSentRef.current = false;
+
+    const recordActivity = (forceClearWarning = false) => {
+      // Once the warning modal is visible, let the user explicitly acknowledge OR interact intentionally
+      if (idleWarningSentRef.current && !forceClearWarning) return;
+      lastActivityAtRef.current = Date.now();
+      if (idleWarningSentRef.current) {
+        idleWarningSentRef.current = false;
+        setIdleWarningRemainingSec(null);
+      }
+    };
+
+    let lastMouseMark = 0;
+    const handlePointerOrKey = () => recordActivity(false);
+    const handleMouseMove = () => {
+      const now = Date.now();
+      if (now - lastMouseMark >= 1200) {
+        lastMouseMark = now;
+        recordActivity(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerOrKey, { passive: true });
+    window.addEventListener('keydown', handlePointerOrKey, { passive: true });
+    window.addEventListener('touchstart', handlePointerOrKey, { passive: true });
+    window.addEventListener('scroll', handleMouseMove, { passive: true });
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+
+    const intervalId = window.setInterval(() => {
+      const elapsed = Date.now() - lastActivityAtRef.current;
+      const remainingMs = totalIdleMs - elapsed;
+
+      if (remainingMs <= 0) {
+        window.clearInterval(intervalId);
+        if (currentHome) {
+          addNotification({
+            homeId: currentHome.id,
+            title: language === 'en' ? 'Signed out due to inactivity' : 'خروج خودکار به دلیل عدم فعالیت',
+            message:
+              language === 'en'
+                ? `Your session ended automatically after ${securitySettings.idleLogoutMinutes} minutes of inactivity.`
+                : `پس از ${toPersianDigits(securitySettings.idleLogoutMinutes)} دقیقه عدم فعالیت، خروج خودکار انجام شد.`,
+            type: 'system',
+            targetMemberId: activeMember?.id,
+            targetMemberName: activeUserDisplayName || authSession.name,
+          });
+        }
+        handleLogout('idle');
+        return;
+      }
+
+      if (remainingMs <= warningLeadMs) {
+        const secs = Math.max(1, Math.ceil(remainingMs / 1000));
+        setIdleWarningRemainingSec(secs);
+        if (!idleWarningSentRef.current) {
+          idleWarningSentRef.current = true;
+          if (currentHome) {
+            addNotification({
+              homeId: currentHome.id,
+              title:
+                language === 'en'
+                  ? 'Inactivity auto-logout warning'
+                  : 'هشدار خروج خودکار از برنامه',
+              message:
+                language === 'en'
+                  ? `You will be signed out in ${secs} seconds due to inactivity unless you confirm to stay.`
+                  : `به دلیل عدم استفاده، تا ${toPersianDigits(secs)} ثانیه دیگر به صورت خودکار از برنامه خارج می‌شوید.`,
+              type: 'due_alert',
+              targetMemberId: activeMember?.id,
+              targetMemberName: activeUserDisplayName || authSession.name,
+            });
+          } else {
+            triggerBrowserNotification(
+              language === 'en' ? 'HomeYar Auto-Logout Warning' : 'هشدار خروج خودکار خانه‌یار',
+              language === 'en'
+                ? `Signing out in ${secs} seconds due to inactivity.`
+                : `تا ${toPersianDigits(secs)} ثانیه دیگر از برنامه خارج می‌شوید.`
+            );
+          }
+        }
+      } else if (idleWarningRemainingSec !== null) {
+        setIdleWarningRemainingSec(null);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('pointerdown', handlePointerOrKey);
+      window.removeEventListener('keydown', handlePointerOrKey);
+      window.removeEventListener('touchstart', handlePointerOrKey);
+      window.removeEventListener('scroll', handleMouseMove);
+      window.removeEventListener('mousemove', handleMouseMove);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isInitialized,
+    authSession?.userId,
+    securitySettings.idleLogoutMinutes,
+    securitySettings.idleWarningSeconds,
+    currentHome?.id,
+    language,
+  ]);
 
   useEffect(() => {
     if (!isInitialized || !authSession || !currentHome) return;
@@ -805,9 +1080,20 @@ export default function App() {
     }
   }, [isInitialized, authSession, currentHome]);
 
+  useEffect(() => {
+    if (!isInitialized || !authSession || !initialInviteCode) return;
+    setEditingHome(null);
+    setJoinInviteCode(initialInviteCode);
+    setCreateHomeModalTab('join');
+    setIsCreateHomeModalOpen(true);
+    if (typeof window !== 'undefined' && window.location.search.includes('invite=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [isInitialized, authSession, initialInviteCode]);
+
   if (!isInitialized) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--hy-bg)] text-[var(--hy-text-muted)] text-sm">
+      <div className="min-h-dvh flex items-center justify-center bg-[var(--hy-bg)] text-[var(--hy-text-muted)] text-sm">
         در حال بارگذاری اطلاعات خانه‌یار...
       </div>
     );
@@ -819,6 +1105,10 @@ export default function App() {
         initialInviteCode={initialInviteCode}
         initialLanguage={language}
         onAuthenticated={(session) => {
+          setIsSessionRefreshOpen(false);
+          setIdleWarningRemainingSec(null);
+          idleWarningSentRef.current = false;
+          resolveInteractiveSessionRefresh(session.token || null);
           setAuthSession(session);
           setLanguageState(session.language);
           applyDocumentLanguage(session.language);
@@ -840,7 +1130,7 @@ export default function App() {
     return (
       <div
         dir={language === 'en' ? 'ltr' : 'rtl'}
-        className="min-h-screen flex items-center justify-center p-6 bg-[var(--hy-bg)] text-[var(--hy-text)]"
+        className="min-h-dvh flex items-center justify-center p-6 bg-[var(--hy-bg)] text-[var(--hy-text)]"
       >
         <div className="hy-card max-w-md w-full p-6 rounded-2xl text-center space-y-4">
           <h2 className="text-base font-bold">
@@ -848,23 +1138,37 @@ export default function App() {
           </h2>
           <p className="text-xs text-[var(--hy-text-muted)] leading-relaxed">
             {language === 'en'
-              ? 'Create your first home to start managing family tasks, expenses, bills, and inventory.'
-              : 'برای شروع استفاده از پنل خام خانه‌یار، اولین خانه یا ملک خود را ایجاد کنید.'}
+              ? 'Create your first home or join an existing family home using an invite code.'
+              : 'برای شروع استفاده از پنل خانه‌یار، اولین ملک خود را بسازید یا با کد دعوت به خانه خانواده بپیوندید.'}
           </p>
-          <div className="flex items-center justify-center gap-2.5 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             <button
               type="button"
               onClick={() => {
                 setEditingHome(null);
+                setJoinInviteCode('');
+                setCreateHomeModalTab('create');
                 setIsCreateHomeModalOpen(true);
               }}
-              className="hy-btn-primary px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+              className="hy-btn-primary px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
             >
               {language === 'en' ? 'Create My First Home' : '+ ایجاد اولین خانه من'}
             </button>
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => {
+                setEditingHome(null);
+                setJoinInviteCode(initialInviteCode || '');
+                setCreateHomeModalTab('join');
+                setIsCreateHomeModalOpen(true);
+              }}
+              className="hy-btn-soft px-4 py-2.5 rounded-xl text-xs font-semibold border border-[var(--hy-primary-soft-border)] cursor-pointer"
+            >
+              {language === 'en' ? 'Join with Invite Code' : 'پیوستن با کد دعوت'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLogout()}
               className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] cursor-pointer"
             >
               {language === 'en' ? 'Sign Out' : 'خروج'}
@@ -880,9 +1184,15 @@ export default function App() {
           }}
           editingHome={editingHome}
           canDelete={false}
+          initialTab={createHomeModalTab}
+          initialInviteCode={joinInviteCode}
           onHomeCreated={(newHome) => {
             handleSelectHome(newHome.id);
             showToast(`ملک «${newHome.name}» با موفقیت ثبت شد.`);
+          }}
+          onHomeJoined={(inv) => {
+            handleSelectHome(inv.homeId);
+            showToast(`با موفقیت به خانه «${inv.homeName}» پیوستید.`);
           }}
           onHomeUpdated={(updated) => {
             loadActiveHomeData();
@@ -900,7 +1210,9 @@ export default function App() {
   const unreadRemindersCount = reminders.length;
   const openTasksCount = tasks.filter((t) => !t.isCompleted).length;
   const pendingShoppingCount = shoppingItems.filter((s) => !s.isPurchased).length;
-  const pendingRepairsCount = maintenanceIssues.filter((m) => m.status !== 'completed').length;
+  const pendingRepairsCount = maintenanceIssues.filter(
+    (m) => m.status !== 'completed' && m.status !== 'cancelled'
+  ).length;
 
   const activeMember = resolveCurrentUserMember(familyMembers, authSession);
   const effectiveUserRole = activeMember?.role || currentHome.userRole;
@@ -933,10 +1245,22 @@ export default function App() {
     }
   };
 
+  const handleOpenResetConfirm = () => {
+    if (!isEffectiveAdminOrOwner) {
+      showToast(
+        language === 'en'
+          ? 'Only the home owner or manager can wipe data.'
+          : 'پاک‌سازی کامل داده‌ها فقط برای مالک یا مدیر خانه مجاز است.'
+      );
+      return;
+    }
+    setIsResetConfirmOpen(true);
+  };
+
   return (
     <div
       dir={language === 'en' ? 'ltr' : 'rtl'}
-      className="min-h-screen flex bg-[var(--hy-bg)] text-[var(--hy-text)] font-sans transition-colors duration-200"
+      className="min-h-dvh flex bg-[var(--hy-bg)] text-[var(--hy-text)] font-sans transition-colors duration-200 overflow-x-clip"
     >
       {/* 1. Sidebar Navigation */}
       <Sidebar
@@ -948,7 +1272,7 @@ export default function App() {
         openTasksCount={openTasksCount}
         pendingShoppingCount={pendingShoppingCount}
         pendingRepairsCount={pendingRepairsCount}
-        onResetData={() => setIsResetConfirmOpen(true)}
+        onResetData={handleOpenResetConfirm}
         language={language}
       />
 
@@ -965,6 +1289,14 @@ export default function App() {
               return;
             }
             setEditingHome(null);
+            setJoinInviteCode('');
+            setCreateHomeModalTab('create');
+            setIsCreateHomeModalOpen(true);
+          }}
+          onOpenJoinByInvite={() => {
+            setEditingHome(null);
+            setJoinInviteCode('');
+            setCreateHomeModalTab('join');
             setIsCreateHomeModalOpen(true);
           }}
           onOpenEditHome={(homeToEdit) => {
@@ -979,12 +1311,22 @@ export default function App() {
           onNavigate={navigateToModule}
           unreadRemindersCount={unreadRemindersCount}
           notifications={notifications}
+          onMarkNotificationRead={(id) => {
+            markNotificationRead(id);
+            if (currentHome) setNotifications(getNotificationsByHome(currentHome.id));
+          }}
+          onMarkAllNotificationsRead={() => {
+            if (currentHome) {
+              markAllNotificationsRead(currentHome.id);
+              setNotifications(getNotificationsByHome(currentHome.id));
+            }
+          }}
           onClearNotifications={() => {
             if (currentHome) clearNotifications(currentHome.id);
             setNotifications([]);
           }}
           onToggleMobileMenu={() => setIsMobileMenuOpen(true)}
-          onResetData={() => setIsResetConfirmOpen(true)}
+          onResetData={handleOpenResetConfirm}
           isOnline={syncSnapshot.isOnline}
           pendingSyncCount={syncSnapshot.pendingCount}
           onOpenSyncModal={() => setIsSyncModalOpen(true)}
@@ -1011,13 +1353,18 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.96 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="hy-toast fixed top-18 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 text-xs"
+              className="hy-toast fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl flex items-center gap-2.5 text-xs"
             >
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
-              <span>{toastMessage}</span>
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: 'var(--hy-success)' }}
+                aria-hidden="true"
+              />
+              <span className="font-medium leading-snug">{toastMessage}</span>
               <button
                 onClick={() => setToastMessage(null)}
-                className="mr-2 opacity-75 hover:opacity-100 font-bold cursor-pointer"
+                className="opacity-70 hover:opacity-100 font-bold cursor-pointer px-1"
+                aria-label="بستن"
               >
                 ×
               </button>
@@ -1026,7 +1373,7 @@ export default function App() {
         </AnimatePresence>
 
         {/* Viewport Content */}
-        <main className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto grow overflow-x-hidden">
+        <main className="p-3.5 sm:p-6 lg:p-8 pb-24 sm:pb-24 lg:pb-8 max-w-7xl w-full mx-auto grow overflow-x-hidden">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeModule}
@@ -1035,6 +1382,7 @@ export default function App() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             >
+              <Suspense fallback={<SkeletonLoader variant="page" />}>
           {activeModule === 'dashboard' && (
             <DashboardModule
               currentHome={currentHome}
@@ -1050,6 +1398,10 @@ export default function App() {
               vehicles={vehicles}
               documents={documents}
               calendarNotes={calendarNotes}
+              shoppingItems={shoppingItems}
+              inventoryItems={inventoryItems}
+              familyMembers={familyMembers}
+              notifications={notifications}
               authSession={authSession}
               currentMemberId={activeMember?.id}
               currentMemberAvatar={activeMember?.avatar}
@@ -1058,6 +1410,7 @@ export default function App() {
               onNavigate={navigateToModule}
               onToggleTask={handleGuardedToggleTask}
               onToggleUtility={(id) => toggleUtilityPayment(id)}
+              onToggleShopping={(id) => toggleShoppingPurchased(id)}
               onAddCalendarNote={(note) => {
                 addCalendarNote({
                   homeId: currentHome.id,
@@ -1205,8 +1558,10 @@ export default function App() {
             <InstallmentsModule
               homeId={currentHome.id}
               installments={installments}
+              utilities={utilities}
               currentUserRole={effectiveUserRole}
               currentUserName={activeUserDisplayName}
+              language={language}
               focusTarget={deepLinkTarget}
               onAddInstallment={(plan) => {
                 addInstallment(plan);
@@ -1452,8 +1807,10 @@ export default function App() {
             <ServicesModule
               homeId={currentHome.id}
               utilities={utilities}
+              installments={installments}
               recurringTemplates={recurringTemplates}
               currentUserRole={effectiveUserRole}
+              language={language}
               focusTarget={deepLinkTarget}
               onAddUtility={(service) => addUtilityService(service)}
               onUpdateUtility={(service) => {
@@ -1481,6 +1838,7 @@ export default function App() {
                     : 'تمامی الگوهای فعال این ماه قبلاً تولید شده‌اند.'
                 );
               }}
+              onNavigateToInstallments={() => navigateToModule('installments')}
             />
           )}
 
@@ -1497,6 +1855,7 @@ export default function App() {
               calendarNotes={calendarNotes}
               familyMembers={familyMembers}
               currentUserRole={effectiveUserRole}
+              language={language}
               onDismissReminder={(id) => dismissReminder(id)}
               onAddReminder={(rem, syncOptions) => {
                 addReminder(rem);
@@ -1564,6 +1923,7 @@ export default function App() {
               currentMemberId={activeMember?.id}
               currentUserName={activeUserDisplayName}
               currentMemberAvatar={activeMember?.avatar}
+              currentUserRole={effectiveUserRole}
               onAddTask={(task) => {
                 const created = addTask(task);
                 showToast(`وظیفه «${created.title}» ثبت شد.`);
@@ -1604,6 +1964,28 @@ export default function App() {
                 });
                 showToast('یادداشت در تقویم ذخیره شد.');
               }}
+              onAddMember={(member) => {
+                const created = addFamilyMember(member);
+                showToast(`عضو «${created.name}» به اعضای خانواده اضافه شد.`);
+                return created;
+              }}
+              onCreateMemberAccount={async (memberData) => {
+                await registerMemberAccountByAdmin({
+                  homeId: currentHome.id,
+                  homeName: currentHome.name,
+                  name: memberData.name,
+                  username: memberData.username,
+                  password: memberData.password,
+                  relation: memberData.relation,
+                  role: memberData.role,
+                  phone: memberData.phone,
+                  email: memberData.email,
+                  language,
+                  avatar: memberData.role === 'guest' ? '🙋' : '👩‍💼',
+                  createdByName: activeUserDisplayName,
+                });
+                showToast(`حساب کاربری «${memberData.name}» ساخته و به خانه اضافه شد.`);
+              }}
               onNavigate={navigateToModule}
             />
           )}
@@ -1633,6 +2015,9 @@ export default function App() {
               onResetCustomTheme={handleResetCustomTheme}
               notificationSettings={notificationSettings}
               onUpdateNotificationSettings={handleUpdateNotificationSettings}
+              securitySettings={securitySettings}
+              onUpdateSecuritySettings={handleUpdateSecuritySettings}
+              onLogout={() => handleLogout()}
               onboardingDismissed={onboardingDismissed}
               onToggleOnboardingDismissed={(dismissed) => {
                 setOnboardingDismissed(authSession?.userId, dismissed);
@@ -1650,8 +2035,9 @@ export default function App() {
               inventoryItems={inventoryItems}
               tasks={tasks}
               assets={assets}
+              currentUserRole={effectiveUserRole}
               onOpenSyncModal={() => setIsSyncModalOpen(true)}
-              onOpenResetConfirm={() => setIsResetConfirmOpen(true)}
+              onOpenResetConfirm={handleOpenResetConfirm}
               onBackupRestored={() => {
                 checkedDueHomeIdsRef.current.clear();
                 loadActiveHomeData();
@@ -1664,10 +2050,21 @@ export default function App() {
               onShowToast={showToast}
             />
           )}
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </main>
       </div>
+
+      {/* Ergonomic Mobile & Tablet Bottom Navigation Bar */}
+      <MobileBottomNav
+        activeModule={activeModule}
+        onNavigate={navigateToModule}
+        onOpenMenu={() => setIsMobileMenuOpen(true)}
+        openTasksCount={openTasksCount}
+        pendingShoppingCount={pendingShoppingCount}
+        language={language}
+      />
 
       {/* Global Modals */}
       <CreateHomeModal
@@ -1678,9 +2075,15 @@ export default function App() {
         }}
         editingHome={editingHome}
         canDelete={homes.length > 1}
+        initialTab={createHomeModalTab}
+        initialInviteCode={joinInviteCode}
         onHomeCreated={(newHome) => {
           handleSelectHome(newHome.id);
           showToast(`ملک «${newHome.name}» با موفقیت ثبت شد.`);
+        }}
+        onHomeJoined={(inv) => {
+          handleSelectHome(inv.homeId);
+          showToast(`با موفقیت به خانه «${inv.homeName}» پیوستید.`);
         }}
         onHomeUpdated={(updated) => {
           loadActiveHomeData();
@@ -1709,7 +2112,7 @@ export default function App() {
         }}
       />
 
-      {isResetConfirmOpen && (
+      {isResetConfirmOpen && isEffectiveAdminOrOwner && (
         <DataWipeVerifyModal
           isOpen={true}
           language={language}
@@ -1725,6 +2128,32 @@ export default function App() {
         isOpen={isSyncModalOpen}
         onClose={() => setIsSyncModalOpen(false)}
         snapshot={syncSnapshot}
+      />
+
+      <SessionRefreshModal
+        isOpen={isSessionRefreshOpen}
+        authSession={authSession}
+        language={language}
+        onClose={() => {
+          setIsSessionRefreshOpen(false);
+          resolveInteractiveSessionRefresh(null);
+        }}
+        onRefreshed={(nextSession) => {
+          setAuthSession(nextSession);
+          setIsSessionRefreshOpen(false);
+          resolveInteractiveSessionRefresh(nextSession.token || null);
+          loadActiveHomeData(nextSession);
+          showToast(
+            language === 'en'
+              ? 'Session renewed successfully — continuing automatically.'
+              : 'نشست کاربری با موفقیت تمدید شد — عملیات به‌صورت خودکار انجام می‌شود ✓'
+          );
+        }}
+        onLogout={() => {
+          setIsSessionRefreshOpen(false);
+          resolveInteractiveSessionRefresh(null);
+          handleLogout();
+        }}
       />
 
       <AnimatePresence>
@@ -1744,6 +2173,63 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Pre-Logout Inactivity Warning Prompt */}
+      <AnimatePresence>
+        {idleWarningRemainingSec !== null && (
+          <motion.div
+            key="idle-logout-warning"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            data-hy-modal="true"
+            role="alertdialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          >
+            <div className="hy-card-elevated max-w-sm w-full p-5 rounded-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[var(--hy-warning-soft)] border border-[var(--hy-warning-border)] text-[var(--hy-warning-text)] flex items-center justify-center shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <h3 className="text-sm font-bold text-[var(--hy-text)]">
+                    {language === 'en' ? 'Inactivity Warning' : 'هشدار خروج خودکار از برنامه'}
+                  </h3>
+                  <p className="text-xs text-[var(--hy-text-muted)] leading-relaxed">
+                    {language === 'en'
+                      ? `No activity detected. You will be automatically signed out in ${idleWarningRemainingSec} seconds.`
+                      : `مدتی است فعالیتی ثبت نشده است. تا ${toPersianDigits(idleWarningRemainingSec)} ثانیه دیگر به صورت خودکار از برنامه خارج می‌شوید.`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleLogout()}
+                  className="hy-btn-neutral flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{language === 'en' ? 'Sign Out Now' : 'خروج اکنون'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    lastActivityAtRef.current = Date.now();
+                    idleWarningSentRef.current = false;
+                    setIdleWarningRemainingSec(null);
+                  }}
+                  className="hy-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {language === 'en' ? 'Stay Signed In' : 'ادامه کار و ماندن'}
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Recipient Side Floating Notification Popup */}
       <SideNotificationPopup
         notifications={popupNotifications}
@@ -1758,12 +2244,100 @@ export default function App() {
         onNavigate={navigateToModule}
       />
 
+      {/* Global Bottom-Right Smart Assistant Mini Launcher & Popover */}
+      <FloatingAssistantWidget
+        currentHome={currentHome}
+        assets={assets}
+        maintenanceIssues={maintenanceIssues}
+        schedules={schedules}
+        transactions={transactions}
+        budget={budget}
+        utilities={utilities}
+        shoppingItems={shoppingItems}
+        inventoryItems={inventoryItems}
+        tasks={tasks}
+        installments={installments}
+        vehicles={vehicles}
+        vehicleLogs={vehicleLogs}
+        documents={documents}
+        reminders={reminders}
+        recurringTemplates={recurringTemplates}
+        familyMembers={familyMembers}
+        currentMemberId={activeMember?.id}
+        currentUserName={activeUserDisplayName}
+        currentUserRole={effectiveUserRole}
+        language={language}
+        onAddTask={(task) => {
+          const created = addTask(task);
+          showToast(`وظیفه «${created.title}» ثبت شد.`);
+          return created;
+        }}
+        onAddShoppingItem={(item) => {
+          addShoppingItem(item);
+          showToast(`کالای «${item.title}» به لیست خرید اضافه شد.`);
+        }}
+        onAddReminder={(rem, syncOptions) => {
+          addReminder(rem);
+          if (syncOptions?.syncToModule !== false) {
+            syncReminderToTargetModule(rem);
+          }
+          showToast(`یادآور «${rem.title}» ثبت شد.`);
+        }}
+        onAddTransaction={(trx) => {
+          addTransaction(trx);
+          showToast(`تراکنش «${trx.title}» در امور مالی ثبت شد.`);
+        }}
+        onAddMaintenanceIssue={(issue) => {
+          addMaintenanceIssue(issue);
+          showToast(`گزارش خرابی «${issue.title}» ثبت شد.`);
+        }}
+        onUpdateBudget={(bgt) => {
+          updateBudget(bgt);
+          showToast('سقف بودجه ماهانه ذخیره شد.');
+        }}
+        onAddRecurringTemplate={(tpl) => {
+          addRecurringTemplate(tpl);
+          showToast(`الگوی تکرارشونده «${tpl.title}» ثبت شد.`);
+        }}
+        onAddCalendarNote={(note) => {
+          addCalendarNote({
+            homeId: currentHome.id,
+            ...note,
+            authorName: activeUserDisplayName,
+          });
+          showToast('یادداشت در تقویم ذخیره شد.');
+        }}
+        onAddMember={(member) => {
+          const created = addFamilyMember(member);
+          showToast(`عضو «${created.name}» به اعضای خانواده اضافه شد.`);
+          return created;
+        }}
+        onCreateMemberAccount={async (memberData) => {
+          await registerMemberAccountByAdmin({
+            homeId: currentHome.id,
+            homeName: currentHome.name,
+            name: memberData.name,
+            username: memberData.username,
+            password: memberData.password,
+            relation: memberData.relation,
+            role: memberData.role,
+            phone: memberData.phone,
+            email: memberData.email,
+            language,
+            avatar: memberData.role === 'guest' ? '🙋' : '👩‍💼',
+            createdByName: activeUserDisplayName,
+          });
+          showToast(`حساب کاربری «${memberData.name}» ساخته و به خانه اضافه شد.`);
+        }}
+        onNavigate={navigateToModule}
+      />
+
       {/* Non-intrusive Offline Banner when disconnected */}
       {!syncSnapshot.isOnline && (
         <button
           type="button"
           onClick={() => setIsSyncModalOpen(true)}
-          className="hy-btn-primary fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-lg cursor-pointer"
+          className="hy-btn-primary fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 right-3.5 sm:right-6 lg:right-auto lg:left-1/2 lg:-translate-x-1/2 z-40 flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-lg cursor-pointer"
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
           <span>

@@ -21,8 +21,10 @@ import {
   AlertCircle,
   Camera,
   Palette,
+  Upload,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
+import { CameraCaptureModal } from '../common/CameraCaptureModal';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { PersianDatePicker } from '../common/PersianDatePicker';
 import { CurrencyInput } from '../common/CurrencyInput';
@@ -37,6 +39,12 @@ import {
   CATEGORY_COLOR_PALETTE,
   DEFAULT_ASSET_CATEGORY_COLORS,
 } from '../../utils/theme';
+import {
+  defaultAssetFridgeImg,
+  defaultAssetWasherImg,
+  defaultHeroHomeImg,
+  resolveBundledAssetUrl,
+} from '../../utils/defaultAssets';
 
 interface AssetsModuleProps {
   homeId: string;
@@ -62,9 +70,9 @@ const CATEGORY_LABELS: Record<AssetCategory, string> = {
 };
 
 const PRESET_ASSET_IMAGES = [
-  { label: 'یخچال و فریزر ساید هوشمند', url: '/src/assets/images/homeyar_asset_fridge_1794470075374.jpg' },
-  { label: 'ماشین لباسشویی سری پیشرفته', url: '/src/assets/images/homeyar_asset_washer_1794470076124.jpg' },
-  { label: 'تلویزیون و سیستم صوتی سالن', url: '/src/assets/images/homeyar_hero_home_1794470075027.jpg' },
+  { label: 'یخچال و فریزر ساید هوشمند', url: defaultAssetFridgeImg },
+  { label: 'ماشین لباسشویی سری پیشرفته', url: defaultAssetWasherImg },
+  { label: 'تلویزیون و سیستم صوتی سالن', url: defaultHeroHomeImg },
 ];
 
 export const AssetsModule: React.FC<AssetsModuleProps> = ({
@@ -97,6 +105,8 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
   const [newRoomInput, setNewRoomInput] = useState('');
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [highlightedAssetId, setHighlightedAssetId] = useState<string | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const assetFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const isAdminOrOwner = currentUserRole === 'owner' || currentUserRole === 'admin';
 
@@ -278,21 +288,21 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
     <div className="space-y-6 pb-12">
       {/* Near-Expiry Warranty Alert Banner */}
       {warrantyAlerts.length > 0 && (
-        <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="hy-alert-warning p-4 rounded-2xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 text-[var(--hy-warning)] shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold text-amber-950">
+              <div className="font-bold text-[var(--hy-warning-text)]">
                 هشدار نزدیک شدن به پایان گارانتی ({toPersianDigits(warrantyAlerts.length)} دستگاه)
               </div>
-              <div className="text-amber-900 mt-1 leading-relaxed">
+              <div className="text-[var(--hy-warning-text)] opacity-90 mt-1 leading-relaxed">
                 {warrantyAlerts.map(({ asset, daysLeft }, idx) => (
                   <span key={asset.id}>
                     {idx > 0 && ' · '}
                     <button
                       type="button"
                       onClick={() => setSelectedAssetForDetail(asset)}
-                      className="font-bold underline hover:text-amber-700 cursor-pointer"
+                      className="font-bold underline hover:opacity-80 cursor-pointer"
                     >
                       {asset.name}
                     </button>{' '}
@@ -332,9 +342,9 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
             <button
               type="button"
               onClick={() => setIsColorModalOpen(true)}
-              className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer"
+              className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Palette className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
+              <Palette className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
               <span>رنگ‌بندی دسته‌ها</span>
             </button>
           )}
@@ -342,7 +352,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
           {isAdminOrOwner && (
             <button
               onClick={() => setIsRoomManagerOpen(true)}
-              className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer"
+              className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
               title="مدیریت اتاق‌ها و محل‌های استقرار (ویژه مدیر)"
             >
               <MapPin className="w-3.5 h-3.5" />
@@ -352,7 +362,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
 
           <button
             onClick={handleOpenAdd}
-            className="hy-btn-primary flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shrink-0 shadow-xs"
+            className="hy-btn-primary flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>افزودن وسیله جدید</span>
@@ -364,13 +374,13 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
       <div className="hy-card p-4 rounded-xl flex flex-col md:flex-row gap-3 items-center justify-between">
         {/* Search */}
         <div className="relative w-full md:w-72">
-          <Search className="w-4 h-4 text-stone-400 absolute right-3 top-2.5" />
+          <Search className="w-4 h-4 text-[var(--hy-text-subtle)] absolute right-3 top-2.5" />
           <input
             type="text"
             placeholder="جستجوی نام وسیله، برند، مدل یا سریال..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pr-9 pl-3 py-2 text-xs border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+            className="hy-input w-full pr-9 pl-3 py-2 text-xs rounded-xl"
           />
         </div>
 
@@ -379,7 +389,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
           <select
             value={selectedRoomFilter}
             onChange={(e) => setSelectedRoomFilter(e.target.value)}
-            className="px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-stone-50 text-stone-700 focus:outline-hidden cursor-pointer"
+            className="hy-input px-3 py-1.5 text-xs rounded-xl cursor-pointer"
           >
             <option value="همه اتاق‌ها">همه اتاق‌ها و فضاها</option>
             {rooms.map((room) => (
@@ -392,7 +402,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className="px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-stone-50 text-stone-700 focus:outline-hidden cursor-pointer"
+            className="hy-input px-3 py-1.5 text-xs rounded-xl cursor-pointer"
           >
             <option value="all">همه دسته‌ها</option>
             {Object.entries(CATEGORY_LABELS).map(([catKey, label]) => (
@@ -407,14 +417,14 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
       {/* Assets Grid */}
       {filteredAssets.length === 0 ? (
         <div className="hy-card p-12 text-center rounded-2xl space-y-3">
-          <Tv2 className="w-10 h-10 text-stone-300 mx-auto" />
+          <Tv2 className="w-10 h-10 text-[var(--hy-text-subtle)] mx-auto" />
           <h3 className="text-sm font-bold text-[var(--hy-text)]">وسیله‌ای یافت نشد</h3>
           <p className="text-xs text-[var(--hy-text-muted)] max-w-sm mx-auto">
             موردی با این فیلترها پیدا نشد. برای شروع، دکمه افزودن وسیله جدید را بزنید.
           </p>
           <button
             onClick={handleOpenAdd}
-            className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+            className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
           >
             افزودن اولین وسیله
           </button>
@@ -438,11 +448,11 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 key={asset.id}
                 id={`hy-asset-${asset.id}`}
                 onClick={() => setSelectedAssetForDetail(asset)}
-                className={`hy-card p-4 rounded-2xl transition-all flex flex-col justify-between cursor-pointer group ${
+                className={`hy-card hy-card-interactive p-4 rounded-2xl transition-all flex flex-col justify-between cursor-pointer group ${
                   highlightedAssetId === asset.id
                     ? 'ring-2 ring-[var(--hy-primary)] border-[var(--hy-primary)]'
                     : isNearWarranty
-                      ? 'border-amber-400'
+                      ? 'border-[var(--hy-warning-border)]'
                       : ''
                 }`}
               >
@@ -450,13 +460,13 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                   {/* Compact Header with Small Thumbnail */}
                   <div className="flex items-start gap-3">
                     <img
-                      src={asset.image || PRESET_ASSET_IMAGES[0].url}
+                      src={resolveBundledAssetUrl(asset.image) || PRESET_ASSET_IMAGES[0].url}
                       alt={asset.name}
-                      className="w-14 h-14 rounded-xl object-cover border border-stone-200 shrink-0"
+                      className="w-14 h-14 rounded-xl object-cover border border-[var(--hy-border)] shrink-0"
                     />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-stone-500 flex items-center gap-1.5 truncate">
+                        <span className="text-[11px] text-[var(--hy-text-muted)] flex items-center gap-1.5 truncate">
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
                             style={{ backgroundColor: catColor }}
@@ -464,12 +474,12 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                           <span className="truncate">{asset.room}</span>
                         </span>
                         <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap ${
                             asset.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700'
+                              ? 'hy-badge-success'
                               : asset.status === 'in_repair'
-                              ? 'bg-amber-50 text-amber-800'
-                              : 'bg-stone-100 text-stone-600'
+                              ? 'hy-badge-warning'
+                              : 'hy-badge-neutral'
                           }`}
                         >
                           {asset.status === 'active'
@@ -479,23 +489,23 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                             : 'مستهلک'}
                         </span>
                       </div>
-                      <h3 className="font-bold text-stone-900 text-sm leading-snug mt-1 group-hover:text-amber-900 transition-colors truncate">
+                      <h3 className="font-bold text-[var(--hy-text)] text-sm leading-snug mt-1 group-hover:text-[var(--hy-primary)] transition-colors truncate">
                         {asset.name}
                       </h3>
                     </div>
                   </div>
 
                   {/* Minimal Required Metadata ONLY: Serial, Warranty, Repairs, Docs */}
-                  <div className="text-xs text-stone-500 space-y-1.5 border-t border-stone-100 pt-2.5">
+                  <div className="text-xs text-[var(--hy-text-muted)] space-y-1.5 border-t border-[var(--hy-border)] pt-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-stone-400">شماره سریال:</span>
-                      <span className="font-mono text-stone-800 tabular-nums text-[11px]">{asset.serialNumber || '—'}</span>
+                      <span className="text-[var(--hy-text-subtle)]">شماره سریال:</span>
+                      <span className="font-mono text-[var(--hy-text)] tabular-nums text-[11px]">{asset.serialNumber || '—'}</span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-stone-400">تاریخ اعتبار گارانتی:</span>
+                      <span className="text-[var(--hy-text-subtle)]">تاریخ اعتبار گارانتی:</span>
                       <span
                         className={`tabular-nums font-medium ${
-                          isNearWarranty ? 'text-rose-600 font-bold' : 'text-stone-800'
+                          isNearWarranty ? 'text-[var(--hy-danger-text)] font-bold' : 'text-[var(--hy-text)]'
                         }`}
                       >
                         {asset.warrantyExpiryDate || '—'}
@@ -509,7 +519,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                   </div>
 
                   {/* Counts of repairs & docs */}
-                  <div className="flex items-center gap-3 pt-1 text-[11px] text-stone-500">
+                  <div className="flex items-center gap-3 pt-1 text-[11px] text-[var(--hy-text-muted)] tabular-nums">
                     <span>{toPersianDigits(assetRepairs.length)} بار تعمیر</span>
                     <span aria-hidden="true">·</span>
                     <span>{toPersianDigits(assetDocs.length)} سند پیوست</span>
@@ -517,15 +527,14 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 </div>
 
                 {/* Footer Actions */}
-                <div className="pt-3 mt-3 border-t border-stone-100 flex items-center justify-between">
+                <div className="pt-3 mt-3 border-t border-[var(--hy-border)] flex items-center justify-between">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedAssetForDetail(asset);
                     }}
-                    className="text-xs font-semibold cursor-pointer hover:underline"
-                    style={{ color: 'var(--hy-primary)' }}
+                    className="text-xs font-semibold text-[var(--hy-primary)] cursor-pointer hover:underline whitespace-nowrap"
                   >
                     مشاهده جزییات و قیمت
                   </button>
@@ -536,7 +545,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                         type="button"
                         onClick={() => handleOpenEdit(asset)}
                         title="ویرایش"
-                        className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-md transition-colors cursor-pointer"
+                        className="hy-icon-btn p-1.5 rounded-lg transition-colors cursor-pointer"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
@@ -544,7 +553,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                         type="button"
                         onClick={() => setAssetToDelete(asset)}
                         title="حذف"
-                        className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                        className="p-1.5 text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-lg transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -573,28 +582,28 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 placeholder="نام فضای جدید (مثلاً: روف گاردن، اتاق کار...)"
                 value={newRoomInput}
                 onChange={(e) => setNewRoomInput(e.target.value)}
-                className="grow px-3 py-1.5 text-xs border border-stone-200 rounded-lg focus:outline-hidden"
+                className="hy-input grow px-3 py-1.5 text-xs rounded-xl"
               />
               <button
                 type="submit"
-                className="hy-btn-primary px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer shrink-0"
+                className="hy-btn-primary px-3 py-1.5 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
               >
                 افزودن
               </button>
             </form>
 
-            <div className="space-y-1.5 max-h-56 overflow-y-auto divide-y divide-stone-100">
+            <div className="space-y-1.5 max-h-56 overflow-y-auto divide-y divide-[var(--hy-border)]">
               {rooms.map((room) => (
                 <div
                   key={room}
-                  className="flex items-center justify-between py-2 text-xs text-stone-800"
+                  className="flex items-center justify-between py-2 text-xs text-[var(--hy-text)]"
                 >
                   <span className="font-medium">{room}</span>
                   {rooms.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleDeleteRoom(room)}
-                      className="p-1 text-stone-400 hover:text-rose-600 rounded cursor-pointer"
+                      className="p-1 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] rounded-lg cursor-pointer transition-colors"
                       title="حذف اتاق"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -604,11 +613,11 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
               ))}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-stone-100">
+            <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsRoomManagerOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-700 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 تکمیل
               </button>
@@ -632,31 +641,45 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
           <form onSubmit={handleSaveSubmit} className="space-y-4">
             {/* Asset Image & Live Upload / Camera */}
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
                 تصویر دستگاه
               </label>
 
               <div className="flex items-center gap-4 mb-3">
                 <img
-                  src={formData.image || PRESET_ASSET_IMAGES[0].url}
+                  src={resolveBundledAssetUrl(formData.image) || PRESET_ASSET_IMAGES[0].url}
                   alt="پیش‌نمایش"
-                  className="w-20 h-20 rounded-xl object-cover border border-stone-200 shrink-0"
+                  className="w-20 h-20 rounded-xl object-cover border border-[var(--hy-border)] shrink-0"
                 />
-                <div className="space-y-1.5">
-                  <span className="text-xs text-stone-600 block">
+                <div className="space-y-2">
+                  <span className="text-xs text-[var(--hy-text-muted)] block">
                     می‌توانید عکس واقعی دستگاه را با دوربین بگیرید یا از گالری انتخاب کنید:
                   </span>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg cursor-pointer transition-colors">
-                    <Camera className="w-3.5 h-3.5 text-amber-800" />
-                    <span>گرفتن عکس یا آپلود فایل تصویر</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={handleAssetImageUpload}
-                      className="hidden"
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsCameraOpen(true)}
+                      className="hy-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>دوربین زنده</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => assetFileInputRef.current?.click()}
+                      className="hy-btn-soft inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+                      <span>آپلود از گالری</span>
+                    </button>
+                  </div>
+                  <input
+                    ref={assetFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAssetImageUpload}
+                    className="hidden"
+                  />
                 </div>
               </div>
 
@@ -667,10 +690,10 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                     key={preset.url}
                     type="button"
                     onClick={() => setFormData({ ...formData, image: preset.url })}
-                    className={`p-1.5 rounded-lg border text-[11px] text-right transition-colors cursor-pointer ${
+                    className={`p-1.5 rounded-xl border text-[11px] text-right transition-colors cursor-pointer ${
                       formData.image === preset.url
-                        ? 'border-amber-800 bg-amber-50 text-amber-950 font-semibold'
-                        : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700'
+                        ? 'hy-btn-soft border-[var(--hy-primary)] font-semibold'
+                        : 'border-[var(--hy-border)] bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-surface)] text-[var(--hy-text-muted)]'
                     }`}
                   >
                     <div className="truncate">{preset.label}</div>
@@ -680,8 +703,8 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                نام دستگاه یا وسیله <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                نام دستگاه یا وسیله <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -691,13 +714,13 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 onFocus={() => setFocusedField('name')}
                 onBlur={() => setFocusedField(null)}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   برند و سازنده
                 </label>
                 <input
@@ -707,12 +730,12 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                   onFocus={() => setFocusedField('brand')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setFormData({ ...formData, brand: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   مدل دقیق دستگاه
                 </label>
                 <input
@@ -722,20 +745,20 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                   onFocus={() => setFocusedField('model')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   دسته‌بندی
                 </label>
                 <select
                   value={formData.category}
                   onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
                 >
                   {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
                     <option key={key} value={key}>
@@ -746,13 +769,13 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   محل استقرار / اتاق
                 </label>
                 <select
                   value={formData.room}
                   onChange={(e) => setFormData({ ...formData, room: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
                 >
                   {rooms.map((room) => (
                     <option key={room} value={room}>
@@ -765,7 +788,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   شماره سریال دستگاه
                 </label>
                 <input
@@ -809,21 +832,21 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 وضعیت سلامت
               </label>
               <select
                 value={formData.status}
                 onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
-                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
               >
                 <option value="active">فعال و سالم</option>
                 <option value="in_repair">در دست تعمیر / نیازمند سرویس</option>
                 <option value="retired">خارج از رده / مستهلک</option>
               </select>
               {formData.status === 'in_repair' && (
-                <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-center gap-1.5">
-                  <Wrench className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                <div className="hy-alert-warning mt-2 p-2.5 rounded-xl text-[11px] flex items-center gap-1.5">
+                  <Wrench className="w-3.5 h-3.5 text-[var(--hy-warning)] shrink-0" />
                   <span>
                     با انتخاب این وضعیت، دستگاه به‌صورت خودکار در ماژول تعمیرات و نگهداری نیز ثبت خواهد شد.
                   </span>
@@ -832,7 +855,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 نکات نگهداری و یادداشت
               </label>
               <textarea
@@ -842,24 +865,24 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 onBlur={() => setFocusedField(null)}
                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                 placeholder={focusedField === 'notes' ? '' : 'نکات سرویس یا شماره سرویس‌کار مجاز...'}
-                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => {
                   setIsAddModalOpen(false);
                   setEditingAsset(null);
                 }}
-                className="px-4 py-2 text-xs font-medium text-stone-600 hover:text-stone-900 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-medium rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {editingAsset ? 'ذخیره تغییرات' : 'افزودن به دارایی‌ها'}
               </button>
@@ -879,56 +902,56 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
           <div className="space-y-4">
             <div className="flex gap-4">
               <img
-                src={selectedAssetForDetail.image}
+                src={resolveBundledAssetUrl(selectedAssetForDetail.image) || PRESET_ASSET_IMAGES[0].url}
                 alt={selectedAssetForDetail.name}
-                className="w-24 h-24 object-cover rounded-xl border border-stone-200 shrink-0"
+                className="w-24 h-24 object-cover rounded-xl border border-[var(--hy-border)] shrink-0"
               />
               <div className="space-y-1 text-xs flex-1">
-                <div className="text-amber-800 font-semibold">{selectedAssetForDetail.brand}</div>
-                <div className="text-stone-900 font-bold text-sm">{selectedAssetForDetail.name}</div>
-                <div className="text-stone-500">مدل: {selectedAssetForDetail.model || '—'}</div>
-                <div className="text-stone-500">سریال: <span className="font-mono">{selectedAssetForDetail.serialNumber || '—'}</span></div>
-                <div className="text-stone-500">محل استقرار: {selectedAssetForDetail.room}</div>
+                <div className="text-[var(--hy-primary)] font-semibold">{selectedAssetForDetail.brand}</div>
+                <div className="text-[var(--hy-text)] font-bold text-sm">{selectedAssetForDetail.name}</div>
+                <div className="text-[var(--hy-text-muted)]">مدل: {selectedAssetForDetail.model || '—'}</div>
+                <div className="text-[var(--hy-text-muted)]">سریال: <span className="font-mono">{selectedAssetForDetail.serialNumber || '—'}</span></div>
+                <div className="text-[var(--hy-text-muted)]">محل استقرار: {selectedAssetForDetail.room}</div>
               </div>
             </div>
 
             {/* Pricing & Dates Info Box (shown inside asset details) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-xs">
               <div>
-                <span className="text-stone-400 block text-[11px]">قیمت خرید ثبت‌شده</span>
-                <span className="font-bold text-stone-900 text-sm tabular-nums mt-0.5 block">
+                <span className="text-[var(--hy-text-subtle)] block text-[11px]">قیمت خرید ثبت‌شده</span>
+                <span className="font-bold text-[var(--hy-text)] text-sm tabular-nums mt-0.5 block">
                   {formatCurrency(selectedAssetForDetail.purchasePrice || 0)}
                 </span>
               </div>
               <div>
-                <span className="text-stone-400 block text-[11px]">تاریخ خرید</span>
-                <span className="font-semibold text-stone-800 tabular-nums mt-0.5 block">
+                <span className="text-[var(--hy-text-subtle)] block text-[11px]">تاریخ خرید</span>
+                <span className="font-semibold text-[var(--hy-text)] tabular-nums mt-0.5 block">
                   {selectedAssetForDetail.purchaseDate || '—'}
                 </span>
               </div>
               <div>
-                <span className="text-stone-400 block text-[11px]">اعتبار گارانتی</span>
-                <span className="font-semibold text-amber-900 tabular-nums mt-0.5 block">
+                <span className="text-[var(--hy-text-subtle)] block text-[11px]">اعتبار گارانتی</span>
+                <span className="font-semibold text-[var(--hy-warning-text)] tabular-nums mt-0.5 block">
                   {selectedAssetForDetail.warrantyExpiryDate || '—'}
                 </span>
               </div>
             </div>
 
             {selectedAssetForDetail.notes && (
-              <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/50 text-xs text-amber-900">
+              <div className="hy-alert-warning p-3 rounded-xl text-xs">
                 <span className="font-semibold">یادداشت فنی: </span>
                 {selectedAssetForDetail.notes}
               </div>
             )}
 
             {/* Maintenance History */}
-            <div className="space-y-2 pt-2 border-t border-stone-100">
-              <h4 className="text-xs font-bold text-stone-900 flex items-center gap-1.5">
-                <Wrench className="w-3.5 h-3.5 text-stone-500" />
+            <div className="space-y-2 pt-2 border-t border-[var(--hy-border)]">
+              <h4 className="text-xs font-bold text-[var(--hy-text)] flex items-center gap-1.5">
+                <Wrench className="w-3.5 h-3.5 text-[var(--hy-text-muted)]" />
                 <span>سوابق تعمیر و سرویس این وسیله</span>
               </h4>
               {maintenanceIssues.filter((m) => m.assetId === selectedAssetForDetail.id).length === 0 ? (
-                <p className="text-xs text-stone-400">تاکنون گزارشی برای این دستگاه ثبت نشده است.</p>
+                <p className="text-xs text-[var(--hy-text-subtle)]">تاکنون گزارشی برای این دستگاه ثبت نشده است.</p>
               ) : (
                 <div className="space-y-2">
                   {maintenanceIssues
@@ -936,17 +959,17 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                     .map((item) => (
                       <div
                         key={item.id}
-                        className="p-2.5 rounded-lg border border-stone-100 bg-stone-50 text-xs space-y-1"
+                        className="p-2.5 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] text-xs space-y-1"
                       >
-                        <div className="flex items-center justify-between font-semibold text-stone-900">
+                        <div className="flex items-center justify-between font-semibold text-[var(--hy-text)]">
                           <span>{item.title}</span>
-                          <span className="text-stone-400 font-normal">{item.reportedDate}</span>
+                          <span className="text-[var(--hy-text-subtle)] font-normal tabular-nums">{item.reportedDate}</span>
                         </div>
-                        <p className="text-stone-600">{item.description}</p>
-                        <div className="flex items-center justify-between text-[11px] text-stone-500 pt-1">
+                        <p className="text-[var(--hy-text-muted)]">{item.description}</p>
+                        <div className="flex items-center justify-between text-[11px] text-[var(--hy-text-muted)] pt-1">
                           <span>تکنسین: {item.technicianName || '—'}</span>
                           {item.cost && (
-                            <span className="font-semibold text-stone-800">
+                            <span className="font-semibold text-[var(--hy-text)] tabular-nums">
                               هزینه: {formatCurrency(item.cost)}
                             </span>
                           )}
@@ -958,13 +981,13 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
             </div>
 
             {/* Attached Documents */}
-            <div className="space-y-2 pt-2 border-t border-stone-100">
-              <h4 className="text-xs font-bold text-stone-900 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-stone-500" />
+            <div className="space-y-2 pt-2 border-t border-[var(--hy-border)]">
+              <h4 className="text-xs font-bold text-[var(--hy-text)] flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-[var(--hy-text-muted)]" />
                 <span>اسناد و فاکتورهای متصل</span>
               </h4>
               {documents.filter((d) => d.relatedAssetId === selectedAssetForDetail.id).length === 0 ? (
-                <p className="text-xs text-stone-400">سندی به این وسیله ضمیمه نشده است.</p>
+                <p className="text-xs text-[var(--hy-text-subtle)]">سندی به این وسیله ضمیمه نشده است.</p>
               ) : (
                 <div className="space-y-1.5">
                   {documents
@@ -972,10 +995,10 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                     .map((doc) => (
                       <div
                         key={doc.id}
-                        className="flex items-center justify-between p-2 rounded-lg bg-stone-50 text-xs border border-stone-100"
+                        className="flex items-center justify-between p-2 rounded-xl bg-[var(--hy-surface-muted)] text-xs border border-[var(--hy-border)]"
                       >
-                        <span className="font-medium text-stone-800">{doc.title}</span>
-                        <span className="text-stone-400 text-[11px]">{doc.fileSize}</span>
+                        <span className="font-medium text-[var(--hy-text)]">{doc.title}</span>
+                        <span className="text-[var(--hy-text-subtle)] text-[11px] tabular-nums">{doc.fileSize}</span>
                       </div>
                     ))}
                 </div>
@@ -1001,9 +1024,9 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
               return (
                 <div
                   key={key}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 text-xs"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-xs"
                 >
-                  <div className="flex items-center gap-2 font-semibold text-stone-800">
+                  <div className="flex items-center gap-2 font-semibold text-[var(--hy-text)]">
                     <span
                       className="w-3 h-3 rounded-full shrink-0"
                       style={{ backgroundColor: currentColor }}
@@ -1018,7 +1041,7 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                         title={sw.labelFa}
                         onClick={() => handleChangeCategoryColor(key, sw.hex)}
                         className={`w-5 h-5 rounded-full cursor-pointer border-2 transition-transform hover:scale-110 ${
-                          currentColor === sw.hex ? 'border-stone-900 scale-110' : 'border-white'
+                          currentColor === sw.hex ? 'border-[var(--hy-text)] scale-110' : 'border-[var(--hy-surface)]'
                         }`}
                         style={{ backgroundColor: sw.hex }}
                       />
@@ -1027,11 +1050,11 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
                 </div>
               );
             })}
-            <div className="flex justify-end pt-2 border-t border-stone-100">
+            <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsColorModalOpen(false)}
-                className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 بستن
               </button>
@@ -1053,6 +1076,16 @@ export const AssetsModule: React.FC<AssetsModuleProps> = ({
           message={`آیا از حذف «${assetToDelete.name}» از شناسنامه اموال خانه اطمینان دارید؟`}
         />
       )}
+
+      <CameraCaptureModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        title="عکسبرداری از وسیله با دوربین"
+        description="تصویر دستگاه یا برچسب مشخصات آن را در کادر دوربین قرار دهید"
+        defaultFacingMode="environment"
+        onFallbackUpload={() => assetFileInputRef.current?.click()}
+        onCapture={(dataUrl) => setFormData((prev) => ({ ...prev, image: dataUrl }))}
+      />
     </div>
   );
 };

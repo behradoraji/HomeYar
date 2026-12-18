@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Home } from '../../types';
+import { Home, InviteToken } from '../../types';
 import {
   createHome,
   updateHome,
@@ -7,21 +7,30 @@ import {
   getAuthSession,
   addFamilyMember,
   getMembersByHome,
+  lookupInviteCode,
+  redeemInviteCode,
+  getCurrentUserAccountContact,
 } from '../../services/storageService';
+import { redeemInviteInFirestore } from '../../services/firebaseSyncService';
 import { getTodayPersian } from '../../utils/persianDate';
 import {
   getPropertyVisualByType,
   SUGGESTED_PROPERTY_PHOTOS,
 } from '../../utils/propertyVisuals';
+import { resolveBundledAssetUrl } from '../../utils/defaultAssets';
 import { Modal } from './Modal';
-import { Upload, Camera, Sparkles, X, Trash2, Check } from 'lucide-react';
+import { CameraCaptureModal } from './CameraCaptureModal';
+import { Upload, Camera, Sparkles, X, Trash2, Check, Link2, Home as HomeIcon, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 interface CreateHomeModalProps {
   isOpen: boolean;
   onClose: () => void;
   editingHome?: Home | null;
   canDelete?: boolean;
+  initialTab?: 'create' | 'join';
+  initialInviteCode?: string;
   onHomeCreated: (home: Home) => void;
+  onHomeJoined?: (invite: InviteToken) => void;
   onHomeUpdated?: (home: Home) => void;
   onHomeDeleted?: (homeId: string) => void;
 }
@@ -31,10 +40,14 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
   onClose,
   editingHome = null,
   canDelete = false,
+  initialTab = 'create',
+  initialInviteCode = '',
   onHomeCreated,
+  onHomeJoined,
   onHomeUpdated,
   onHomeDeleted,
 }) => {
+  const [activeTab, setActiveTab] = useState<'create' | 'join'>(initialTab);
   const [name, setName] = useState('');
   const [type, setType] = useState<Home['type']>('apartment');
   const [city, setCity] = useState('');
@@ -46,13 +59,23 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // Join by invite code state
+  const [inviteInput, setInviteInput] = useState('');
+  const [previewInvite, setPreviewInvite] = useState<InviteToken | null>(null);
+  const [inviteLookupBusy, setInviteLookupBusy] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [isJoining, setIsJoining] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setConfirmDelete(false);
+    setInviteError(null);
+    setPreviewInvite(null);
     if (editingHome) {
+      setActiveTab('create');
       setName(editingHome.name || '');
       setType(editingHome.type || 'apartment');
       setCity(editingHome.city || '');
@@ -60,8 +83,10 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
       setAreaSqm(editingHome.areaSqm ? String(editingHome.areaSqm) : '');
       setPostalCode(editingHome.postalCode || '');
       setNotes(editingHome.notes || '');
-      setSelectedImage(editingHome.image || '');
+      setSelectedImage(resolveBundledAssetUrl(editingHome.image) || '');
     } else {
+      setActiveTab(initialTab);
+      setInviteInput(initialInviteCode || '');
       setName('');
       setType('apartment');
       setCity('');
@@ -71,10 +96,41 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
       setNotes('');
       setSelectedImage('');
     }
-  }, [isOpen, editingHome]);
+  }, [isOpen, editingHome, initialTab, initialInviteCode]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'join') return;
+    const trimmed = inviteInput.trim();
+    if (!trimmed) {
+      setPreviewInvite(null);
+      setInviteError(null);
+      return;
+    }
+    let active = true;
+    setInviteLookupBusy(true);
+    setInviteError(null);
+    const timer = window.setTimeout(() => {
+      lookupInviteCode(trimmed)
+        .then((inv) => {
+          if (!active) return;
+          setPreviewInvite(inv);
+        })
+        .catch(() => {
+          if (!active) return;
+          setPreviewInvite(null);
+        })
+        .finally(() => {
+          if (active) setInviteLookupBusy(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, activeTab, inviteInput]);
 
   const typeVisual = getPropertyVisualByType(type);
-  const previewImage = selectedImage || typeVisual.imageUrl;
+  const previewImage = resolveBundledAssetUrl(selectedImage) || typeVisual.imageUrl;
 
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -155,30 +211,167 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
     onClose();
   };
 
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInviteError(null);
+    const trimmed = inviteInput.trim();
+    if (!trimmed) {
+      setInviteError('لطفاً کد یا لینک دعوت خانه را وارد کنید.');
+      return;
+    }
+
+    const session = getAuthSession();
+    if (!session) {
+      setInviteError('لطفاً ابتدا وارد حساب کاربری خود شوید.');
+      return;
+    }
+
+    setIsJoining(true);
+    try {
+      const contact = getCurrentUserAccountContact();
+      await redeemInviteInFirestore(trimmed).catch(() => false);
+      const joinedInvite = await redeemInviteCode(trimmed, {
+        name: session.name,
+        identifier: contact.email || contact.phone || session.identifier || session.username || '',
+      });
+      if (!joinedInvite) {
+        setInviteError('کد دعوت وارد شده معتبر نیست یا یافت نشد.');
+        return;
+      }
+      onHomeJoined?.(joinedInvite);
+      onClose();
+    } catch (err: any) {
+      setInviteError(err?.message || 'کد دعوت وارد شده معتبر نیست یا یافت نشد.');
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
   const isSvgPreview = previewImage.startsWith('data:image/svg');
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={editingHome ? `ویرایش مشخصات ملک: ${editingHome.name}` : 'ثبت خانه یا اقامتگاه جدید'}
-      description="می‌توانید تصویر ملک را از گالری پیشنهادی انتخاب کنید، عکس جدید بگیرید یا از نمای گرافیکی بر اساس نوع ملک استفاده نمایید."
+      title={
+        editingHome
+          ? `ویرایش مشخصات ملک: ${editingHome.name}`
+          : activeTab === 'join'
+            ? 'پیوستن به خانه با کد دعوت'
+            : 'ثبت خانه یا اقامتگاه جدید'
+      }
+      description={
+        activeTab === 'join'
+          ? 'کد دعوت یا لینک ارسالی از طرف مدیر یا مالک خانه دیگر را وارد کنید تا بدون نیاز به ثبت‌نام مجدد به آن پنل اضافه شوید.'
+          : 'می‌توانید تصویر ملک را از گالری پیشنهادی انتخاب کنید، عکس جدید بگیرید یا از نمای گرافیکی بر اساس نوع ملک استفاده نمایید.'
+      }
       maxWidth="lg"
     >
+      {!editingHome && (
+        <div className="hy-segmented grid grid-cols-2 w-full text-xs font-bold mb-4">
+          <button
+            type="button"
+            onClick={() => setActiveTab('create')}
+            className={`hy-segmented-btn flex items-center justify-center gap-1.5 py-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'create' ? 'hy-segmented-btn-active text-[var(--hy-primary)]' : ''
+            }`}
+          >
+            <HomeIcon className="w-3.5 h-3.5" />
+            <span>ثبت ملک جدید</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('join')}
+            className={`hy-segmented-btn flex items-center justify-center gap-1.5 py-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'join' ? 'hy-segmented-btn-active text-[var(--hy-primary)]' : ''
+            }`}
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span>پیوستن با کد دعوت</span>
+          </button>
+        </div>
+      )}
+
+      {!editingHome && activeTab === 'join' ? (
+        <form onSubmit={(e) => void handleJoinSubmit(e)} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
+              کد یا لینک دعوت خانه <span className="text-[var(--hy-danger)]">*</span>
+            </label>
+            <div className="relative">
+              <Link2 className="w-4 h-4 text-[var(--hy-text-muted)] absolute top-3 right-3" />
+              <input
+                type="text"
+                required
+                dir="ltr"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={inviteInput}
+                onChange={(e) => setInviteInput(e.target.value)}
+                placeholder="aK9#mP2@xQ7!vL4$ یا لینک ?invite=..."
+                className="hy-input w-full pr-9 pl-3.5 py-2.5 text-sm font-mono rounded-xl text-left"
+              />
+            </div>
+            <p className="text-[11px] text-[var(--hy-text-muted)] mt-1.5">
+              پس از تأیید، دسترسی شما به خانه جدید با همان حساب کاربری فعلی فعال می‌شود و می‌توانید بین خانه‌ها جابه‌جا شوید.
+            </p>
+          </div>
+
+          {inviteLookupBusy && (
+            <div className="text-xs text-[var(--hy-text-muted)] px-3 py-2 rounded-xl bg-[var(--hy-surface-muted)]">
+              در حال بررسی کد دعوت...
+            </div>
+          )}
+
+          {previewInvite && (
+            <div className="p-3.5 rounded-xl hy-alert-success text-xs space-y-1">
+              <div className="font-bold flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>دعوت‌نامه معتبر برای پنل «{previewInvite.homeName}»</span>
+              </div>
+              <div className="text-[11px] opacity-90">
+                دعوت‌کننده: {previewInvite.createdByName} · نسبت: {previewInvite.relation} · نقش:{' '}
+                {previewInvite.role === 'admin'
+                  ? 'مدیر خانواده'
+                  : previewInvite.role === 'guest'
+                    ? 'مهمان (فقط خواندنی)'
+                    : 'عضو خانواده'}
+              </div>
+            </div>
+          )}
+
+          {inviteError && (
+            <div className="p-3 rounded-xl hy-alert-danger text-xs flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{inviteError}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--hy-border)]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] rounded-xl transition-colors cursor-pointer"
+            >
+              انصراف
+            </button>
+            <button
+              type="submit"
+              disabled={isJoining}
+              className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {isJoining ? 'در حال اتصال به پنل...' : 'تأیید و پیوستن به پنل خانه'}
+            </button>
+          </div>
+        </form>
+      ) : (
       <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Hidden inputs for photo upload & camera */}
+        {/* Hidden input for photo upload */}
         <input
           ref={fileInputRef}
           type="file"
           accept="image/*"
-          onChange={handleImageSelect}
-          className="hidden"
-        />
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
           onChange={handleImageSelect}
           className="hidden"
         />
@@ -198,7 +391,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedImage('')}
-                className="flex items-center gap-1 text-[11px] text-rose-700 hover:underline cursor-pointer"
+                className="flex items-center gap-1 text-[11px] text-[var(--hy-danger-text)] hover:underline cursor-pointer"
               >
                 <X className="w-3 h-3" />
                 <span>استفاده از شکل خودکار نوع ملک</span>
@@ -216,7 +409,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
 
           {/* Preset Property Photo Suggestions */}
           <div>
-            <div className="text-[11px] font-semibold text-stone-700 mb-1.5">
+            <div className="text-[11px] font-semibold text-[var(--hy-text)] mb-1.5">
               انتخاب سریع از تصاویر پیشنهادی ملک:
             </div>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
@@ -264,7 +457,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => setIsCameraOpen(true)}
               className="hy-btn-primary flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5" />
@@ -275,7 +468,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
 
         <div>
           <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
-            نام یا عنوان ملک <span className="text-rose-500">*</span>
+            نام یا عنوان ملک <span className="text-[var(--hy-danger)]">*</span>
           </label>
           <input
             type="text"
@@ -410,7 +603,7 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--hy-danger-text)] hover:bg-[var(--hy-danger-soft)] rounded-lg cursor-pointer transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>حذف اقامتگاه</span>
@@ -436,6 +629,17 @@ export const CreateHomeModal: React.FC<CreateHomeModalProps> = ({
           </div>
         </div>
       </form>
+      )}
+
+      <CameraCaptureModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        title="گرفتن عکس از ملک با دوربین"
+        description="نمای ساختمان یا فضای داخلی را در کادر قرار دهید و عکس بگیرید"
+        defaultFacingMode="environment"
+        onFallbackUpload={() => fileInputRef.current?.click()}
+        onCapture={(dataUrl) => setSelectedImage(dataUrl)}
+      />
     </Modal>
   );
 };

@@ -26,6 +26,7 @@ import {
   ThemeMode,
   CustomThemeOverrides,
   NotificationSettings,
+  SecuritySettings,
   CategoryColorScope,
   InstallmentPlan,
   Vehicle,
@@ -37,8 +38,8 @@ import {
   normalizePanelTheme,
   normalizeThemeMode,
 } from '../utils/theme';
+import { defaultHeroHomeImg } from '../utils/defaultAssets';
 import {
-  INITIAL_HOMES,
   INITIAL_FAMILY_MEMBERS,
   INITIAL_ASSETS,
   INITIAL_MAINTENANCE_ISSUES,
@@ -67,6 +68,7 @@ import {
   enqueueStorageChange,
   mirrorSnapshotToServiceWorker,
 } from './offlineSyncService';
+import { auth } from '../firebase';
 
 const STORAGE_KEYS = {
   ACTIVE_HOME_ID: 'homeyar_active_home_id',
@@ -103,9 +105,11 @@ const STORAGE_KEYS = {
   THEME_MODE: 'homeyar_panel_theme_mode',
   CUSTOM_THEME: 'homeyar_custom_theme_overrides',
   NOTIFICATION_SETTINGS: 'homeyar_notification_settings',
+  SECURITY_SETTINGS: 'homeyar_security_settings',
   CATEGORY_COLORS: 'homeyar_category_colors',
   WIPED_FLAG: 'homeyar_wiped_clean',
   ONBOARDING_DISMISSED: 'homeyar_onboarding_dismissed',
+  MANUAL_LOGOUT: 'homeyar_manual_logout',
 };
 
 // Event-driven reactive updates
@@ -152,6 +156,7 @@ interface CloudActionHooks {
     email?: string;
     avatar?: string;
   }) => Promise<void>;
+  onRefreshServerToken?: () => Promise<string | null>;
 }
 let cloudActionHooks: CloudActionHooks = {};
 
@@ -232,14 +237,284 @@ const SERVER_SYNC_MUTATION_KEY_SET = new Set<string>([
   ...SERVER_SYNCED_COLLECTION_KEYS.map(([, storageKey]) => storageKey),
 ]);
 
+export class SessionExpiredError extends Error {
+  code = 'INVALID_SESSION';
+  constructor(
+    message = 'نشست شما معتبر نیست یا منقضی شده است. لطفاً رمز عبور خود را مجدداً وارد کرده و نشست را تمدید کنید.'
+  ) {
+    super(message);
+    this.name = 'SessionExpiredError';
+  }
+}
+
+const sessionExpiredListeners = new Set<() => void>();
+
+export const subscribeToSessionExpired = (cb: () => void): (() => void) => {
+  sessionExpiredListeners.add(cb);
+  return () => {
+    sessionExpiredListeners.delete(cb);
+  };
+};
+
+export const emitSessionExpired = () => {
+  sessionExpiredListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+};
+
+let serverRefreshPromise: Promise<string | null> | null = null;
+let interactiveRefreshPromise: Promise<string | null> | null = null;
+let interactiveRefreshResolver: ((token: string | null) => void) | null = null;
+
+export const resolveInteractiveSessionRefresh = (token: string | null) => {
+  if (interactiveRefreshResolver) {
+    const resolve = interactiveRefreshResolver;
+    interactiveRefreshResolver = null;
+    interactiveRefreshPromise = null;
+    resolve(token);
+  }
+};
+
+const requestInteractiveSessionRefresh = async (): Promise<string | null> => {
+  if (typeof window === 'undefined' || sessionExpiredListeners.size === 0) {
+    return null;
+  }
+  if (!interactiveRefreshPromise) {
+    interactiveRefreshPromise = new Promise<string | null>((resolve) => {
+      interactiveRefreshResolver = resolve;
+    });
+    emitSessionExpired();
+  }
+  return interactiveRefreshPromise;
+};
+
+export const resolveApiUrl = (rawPath: string): string => {
+  if (!rawPath) return rawPath;
+  if (/^https?:\/\//i.test(rawPath)) return rawPath;
+  const configuredBase = (
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  if (!configuredBase) return rawPath;
+  const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  return `${configuredBase}${normalizedPath}`;
+};
+
+const fetchWithTimeout = async (
+  rawUrl: string,
+  init: RequestInit = {},
+  timeoutMs = 12000
+): Promise<Response> => {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(resolveApiUrl(rawUrl), {
+      ...init,
+      signal: init.signal || controller?.signal,
+    });
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+};
+
+const isNetworkOrTimeoutError = (err: unknown): boolean => {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message.toLowerCase();
+  return (
+    err.name === 'AbortError' ||
+    msg.includes('fetch') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted')
+  );
+};
+
+export const getActiveFirebaseIdToken = async (forceRefresh = false): Promise<string | null> => {
+  try {
+    await auth.authStateReady();
+  } catch {
+    // Ignore authStateReady failure
+  }
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    return (await user.getIdToken(forceRefresh)) || null;
+  } catch {
+    return null;
+  }
+};
+
+const directGoogleServerTokenRefresh = async (): Promise<string | null> => {
+  try {
+    await auth.authStateReady();
+  } catch {
+    // Ignore authStateReady error and check auth.currentUser directly
+  }
+  const user = auth.currentUser;
+  if (!user) return null;
+
+  const exchange = async (forceRefresh: boolean): Promise<string | null> => {
+    const idToken = await user.getIdToken(forceRefresh);
+    if (!idToken) return null;
+    const res = await fetch(resolveApiUrl('/api/auth/google-session'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return typeof data?.token === 'string' && data.token ? data.token : null;
+  };
+
+  try {
+    let token = await exchange(false);
+    if (!token) {
+      token = await exchange(true);
+    }
+    if (token) {
+      const existing = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+      const currentLang = getStored<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');
+      const nextSession: AuthSession = existing
+        ? {
+            ...existing,
+            token,
+            loggedInAt: new Date().toISOString(),
+          }
+        : {
+            userId: user.uid,
+            name: user.displayName || user.email?.split('@')[0] || 'کاربر خانه‌یار',
+            username: (user.email?.split('@')[0] || 'homeyar_user')
+              .toLowerCase()
+              .replace(/[^a-z0-9._-]/g, '_'),
+            identifier: user.email || user.uid,
+            language: currentLang,
+            loggedInAt: new Date().toISOString(),
+            token,
+          };
+      mirrorStorageKeyFromCloud(STORAGE_KEYS.AUTH_SESSION, nextSession);
+    }
+    return token;
+  } catch {
+    return null;
+  }
+};
+
+export const refreshServerTokenSafe = async (): Promise<string | null> => {
+  if (!serverRefreshPromise) {
+    serverRefreshPromise = (async () => {
+      if (cloudActionHooks.onRefreshServerToken) {
+        const hookToken = await cloudActionHooks.onRefreshServerToken().catch(() => null);
+        if (hookToken) return hookToken;
+      }
+      return directGoogleServerTokenRefresh();
+    })().finally(() => {
+      serverRefreshPromise = null;
+    });
+  }
+  return serverRefreshPromise;
+};
+
+export const validateServerSession = async (): Promise<'valid' | 'expired' | 'offline'> => {
+  if (typeof window === 'undefined' || navigator.onLine === false) return 'offline';
+  const session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+  if (!session) return 'expired';
+
+  if (session.token) {
+    try {
+      const res = await fetch(resolveApiUrl('/api/auth/session'), {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      if (res.ok) return 'valid';
+      if (res.status !== 401) return 'offline';
+    } catch {
+      return 'offline';
+    }
+  }
+
+  // Missing or rejected Bearer token: attempt silent Firebase/Google token exchange first
+  const refreshed = await refreshServerTokenSafe();
+  if (refreshed) return 'valid';
+
+  // Non-Google (username/password) session has no valid server token
+  return 'expired';
+};
+
+export const fetchWithAuthRefresh = async (
+  url: string,
+  init: RequestInit = {},
+  options?: { emitOn401?: boolean; retrySyncOn403?: boolean }
+): Promise<{ res: Response; usedToken?: string }> => {
+  let token = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null)?.token;
+  if (!token) {
+    const refreshed = await refreshServerTokenSafe();
+    if (refreshed) token = refreshed;
+  }
+
+  const targetUrl = resolveApiUrl(url);
+
+  const doRequest = async (tok?: string, forceFbRefresh = false) => {
+    const headers = new Headers(init.headers || {});
+    if (tok) {
+      headers.set('Authorization', `Bearer ${tok}`);
+    }
+    const fbToken = await getActiveFirebaseIdToken(forceFbRefresh);
+    if (fbToken) {
+      headers.set('X-Firebase-Id-Token', fbToken);
+    }
+    return fetch(targetUrl, { ...init, headers });
+  };
+
+  let res = await doRequest(token);
+  if (res.status === 401) {
+    const refreshed = await refreshServerTokenSafe();
+    if (refreshed) {
+      token = refreshed;
+      res = await doRequest(token, true);
+    }
+  }
+  if (res.status === 401 && options?.emitOn401 !== false) {
+    const interactiveToken = await requestInteractiveSessionRefresh();
+    if (interactiveToken) {
+      token = interactiveToken;
+      res = await doRequest(token);
+    }
+  }
+  if (res.status === 403 && options?.retrySyncOn403 && token && !auth.currentUser) {
+    const synced = await pushServerSyncBundle(token, { allowInCloudMode: true });
+    if (synced) {
+      res = await doRequest(token);
+    }
+  }
+  return { res, usedToken: token };
+};
+
 let serverSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
-export const pushServerSyncBundle = async (explicitToken?: string): Promise<boolean> => {
-  if (typeof window === 'undefined' || cloudAuthActiveFlag || navigator.onLine === false) {
+export const pushServerSyncBundle = async (
+  explicitToken?: string,
+  options?: { allowInCloudMode?: boolean; forceOverwrite?: boolean }
+): Promise<boolean> => {
+  if (
+    typeof window === 'undefined' ||
+    (cloudAuthActiveFlag && !options?.allowInCloudMode) ||
+    navigator.onLine === false
+  ) {
     return false;
   }
-  const session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
-  const token = explicitToken || session?.token;
+  let session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+  let token = explicitToken || session?.token;
+  if (!token) {
+    const refreshed = await refreshServerTokenSafe();
+    if (refreshed) {
+      token = refreshed;
+      session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+    }
+  }
   if (!token || !session) return false;
 
   const homes = getHomesForSession(session);
@@ -247,6 +522,7 @@ export const pushServerSyncBundle = async (explicitToken?: string): Promise<bool
 
   const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
   const now = new Date().toISOString();
+  const localDirtyAt = localStorage.getItem('homeyar_local_dirty_at') || now;
 
   const bundles = homes.map((home) => {
     const members = allMembers.filter((m) => m.homeId === home.id);
@@ -262,13 +538,14 @@ export const pushServerSyncBundle = async (explicitToken?: string): Promise<bool
       home,
       members,
       dataByCollection,
-      updatedAt: now,
+      updatedAt: localDirtyAt,
+      forceOverwrite: Boolean(options?.forceOverwrite),
     };
   });
 
   emitServerSyncStatus({ state: 'syncing', error: undefined });
   try {
-    const res = await fetch('/api/sync/homes-bundle', {
+    let res = await fetch('/api/sync/homes-bundle', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -276,6 +553,20 @@ export const pushServerSyncBundle = async (explicitToken?: string): Promise<bool
       },
       body: JSON.stringify({ bundles }),
     });
+    if (res.status === 401) {
+      const refreshed = await refreshServerTokenSafe();
+      if (refreshed) {
+        token = refreshed;
+        res = await fetch('/api/sync/homes-bundle', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ bundles }),
+        });
+      }
+    }
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -295,8 +586,15 @@ export const pushServerSyncBundle = async (explicitToken?: string): Promise<bool
   }
 };
 
-export const pullServerSyncBundle = async (explicitToken?: string): Promise<number> => {
-  if (typeof window === 'undefined' || cloudAuthActiveFlag || navigator.onLine === false) {
+export const pullServerSyncBundle = async (
+  explicitToken?: string,
+  options?: { forceEvenIfCloud?: boolean }
+): Promise<number> => {
+  if (
+    typeof window === 'undefined' ||
+    (cloudAuthActiveFlag && !options?.forceEvenIfCloud) ||
+    navigator.onLine === false
+  ) {
     return 0;
   }
   const session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
@@ -305,11 +603,11 @@ export const pullServerSyncBundle = async (explicitToken?: string): Promise<numb
 
   emitServerSyncStatus({ state: 'syncing', error: undefined });
   try {
-    const res = await fetch('/api/sync/homes-bundle', {
+    const res = await fetchWithTimeout('/api/sync/homes-bundle', {
       headers: {
         Authorization: `Bearer ${token}`,
       },
-    });
+    }, 12000);
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -381,13 +679,13 @@ export const pullServerSyncBundle = async (explicitToken?: string): Promise<numb
   }
 };
 
-const scheduleServerSyncPush = () => {
-  if (typeof window === 'undefined' || cloudAuthActiveFlag) return;
+export const scheduleServerSyncPush = (options?: { allowInCloudMode?: boolean }) => {
+  if (typeof window === 'undefined' || (cloudAuthActiveFlag && !options?.allowInCloudMode)) return;
   const session = getStored<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
   if (!session?.token) return;
   if (serverSyncTimer) clearTimeout(serverSyncTimer);
   serverSyncTimer = setTimeout(() => {
-    void pushServerSyncBundle();
+    void pushServerSyncBundle(undefined, { allowInCloudMode: true });
   }, 600);
 };
 
@@ -438,8 +736,13 @@ function setStored<T>(key: string, value: T): void {
           console.warn('Cloud write hook error:', err);
         }
       }
-      if (!cloudAuthActiveFlag && SERVER_SYNC_MUTATION_KEY_SET.has(key)) {
-        scheduleServerSyncPush();
+      if (SERVER_SYNC_MUTATION_KEY_SET.has(key)) {
+        try {
+          localStorage.setItem('homeyar_local_dirty_at', new Date().toISOString());
+        } catch {
+          // Ignore quota error
+        }
+        scheduleServerSyncPush({ allowInCloudMode: true });
       }
     }
   } catch (err) {
@@ -649,7 +952,7 @@ export const resetAllDemoData = () => {
       ownerId: currentSession?.userId || `owner_${Date.now()}`,
       ownerName: currentSession?.name || (lang === 'en' ? 'Home Owner' : 'مدیر خانه'),
       userRole: 'owner',
-      image: '/src/assets/images/homeyar_hero_home_1794470075027.jpg',
+      image: defaultHeroHomeImg,
       createdAt: getTodayPersian().str,
     };
     createdHome = cleanHome;
@@ -829,11 +1132,16 @@ export const getHomesForSession = (session?: AuthSession | null): Home[] => {
   const users = getRegisteredUsers();
   const sessionUser = users.find((u) => u.id === session.userId);
   const normId = (session.identifier || '').trim().toLowerCase();
+  const normUsername = normalizeEnglishUsername(session.username || sessionUser?.username || '');
   const normEmail = (sessionUser?.email || (normId.includes('@') ? normId : '')).trim().toLowerCase();
   const normPhone = (sessionUser?.phone || '').trim().toLowerCase();
 
   return allHomes.filter((h) => {
-    if (h.ownerId === session.userId || (normId && h.ownerId === session.identifier)) {
+    if (
+      h.ownerId === session.userId ||
+      (normId && normalizeAuthIdentifier(h.ownerId) === normId) ||
+      (normUsername && normalizeEnglishUsername(h.ownerId) === normUsername)
+    ) {
       return true;
     }
     const cloudMemberUids = (h as Home & { memberUids?: string[] }).memberUids;
@@ -842,10 +1150,14 @@ export const getHomesForSession = (session?: AuthSession | null): Home[] => {
     }
     return allMembers.some((m) => {
       if (m.homeId !== h.id) return false;
-      const mExt = m as FamilyMember & { uid?: string; userId?: string };
+      const mExt = m as FamilyMember & { uid?: string; userId?: string; username?: string };
       if (mExt.uid === session.userId || mExt.userId === session.userId) return true;
+      const mUsername = normalizeEnglishUsername(mExt.username || '');
+      if (mUsername && ((normUsername && mUsername === normUsername) || (normId && mUsername === normId))) {
+        return true;
+      }
       if (normEmail && m.email && m.email.trim().toLowerCase() === normEmail) return true;
-      if (normPhone && m.phone && m.phone.trim().toLowerCase() === normPhone) return true;
+      if (normPhone && m.phone && normalizeAuthIdentifier(m.phone) === normPhone) return true;
       return false;
     });
   });
@@ -854,6 +1166,7 @@ export const getHomesForSession = (session?: AuthSession | null): Home[] => {
 export const ensureCleanHomeForUser = (payload: {
   ownerId: string;
   ownerName: string;
+  username?: string;
   language?: AppLanguage;
   email?: string;
   phone?: string;
@@ -893,7 +1206,7 @@ export const ensureCleanHomeForUser = (payload: {
     ownerId: payload.ownerId,
     ownerName: payload.ownerName,
     userRole: 'owner',
-    image: '/src/assets/images/homeyar_hero_home_1794470075027.jpg',
+    image: defaultHeroHomeImg,
     createdAt: getTodayPersian().str,
   };
   setStored(STORAGE_KEYS.HOMES, [cleanHome, ...allHomes]);
@@ -909,7 +1222,9 @@ export const ensureCleanHomeForUser = (payload: {
   if (!alreadyMember) {
     const memberPayload = {
       homeId: cleanHome.id,
+      userId: payload.ownerId,
       uid: payload.ownerId,
+      ...(payload.username ? { username: payload.username } : {}),
       name: payload.ownerName,
       relation: isEn ? 'Home Owner' : 'مالک و مدیر خانه',
       role: 'owner' as UserRole,
@@ -2899,7 +3214,7 @@ export const deleteBankCard = (id: string) => {
 };
 
 /* --- TASK CATEGORIES CRUD --- */
-export const getTaskCategoriesByHome = (homeId: string): string[] => {
+export const getTaskCategoriesByHome = (_homeId: string): string[] => {
   return getStored<string[]>(STORAGE_KEYS.TASK_CATEGORIES, DEFAULT_TASK_CATEGORIES);
 };
 
@@ -2917,7 +3232,7 @@ export const deleteTaskCategory = (homeId: string, category: string) => {
 };
 
 /* --- ROOMS CRUD --- */
-export const getRoomsByHome = (homeId: string): string[] => {
+export const getRoomsByHome = (_homeId: string): string[] => {
   return getStored<string[]>(STORAGE_KEYS.ROOMS, DEFAULT_ROOMS);
 };
 
@@ -2984,8 +3299,9 @@ export const addNotification = (n: Omit<AppNotification, 'id' | 'timestamp'>) =>
     senderName: n.senderName || currentUser?.name || 'سیستم خانه‌یار',
     id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
+    isRead: n.isRead ?? false,
   };
-  setStored(STORAGE_KEYS.NOTIFICATIONS, [newNotification, ...all].slice(0, 50));
+  setStored(STORAGE_KEYS.NOTIFICATIONS, [newNotification, ...all].slice(0, 80));
 
   if (typeof window !== 'undefined') {
     try {
@@ -3025,7 +3341,37 @@ export const ingestIncomingNotification = (incoming: AppNotification) => {
   if (!incoming || !incoming.id || !incoming.homeId) return;
   const all = getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
   if (all.some((n) => n.id === incoming.id)) return;
-  setStored(STORAGE_KEYS.NOTIFICATIONS, [incoming, ...all].slice(0, 50));
+  setStored(STORAGE_KEYS.NOTIFICATIONS, [{ ...incoming, isRead: incoming.isRead ?? false }, ...all].slice(0, 80));
+};
+
+export const markNotificationRead = (notificationId: string) => {
+  const all = getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
+  let changed = false;
+  const next = all.map((n) => {
+    if (n.id === notificationId && !n.isRead) {
+      changed = true;
+      return { ...n, isRead: true };
+    }
+    return n;
+  });
+  if (changed) {
+    setStored(STORAGE_KEYS.NOTIFICATIONS, next);
+  }
+};
+
+export const markAllNotificationsRead = (homeId: string) => {
+  const all = getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
+  let changed = false;
+  const next = all.map((n) => {
+    if (n.homeId === homeId && !n.isRead) {
+      changed = true;
+      return { ...n, isRead: true };
+    }
+    return n;
+  });
+  if (changed) {
+    setStored(STORAGE_KEYS.NOTIFICATIONS, next);
+  }
 };
 
 export const clearNotifications = (homeId: string) => {
@@ -3037,7 +3383,7 @@ export const clearNotifications = (homeId: string) => {
 
 /* --- PANEL THEME, MODE, NOTIFICATION SOUND & CATEGORY COLORS --- */
 export const getAppTheme = (): PanelTheme => {
-  const raw = getStored<string>(STORAGE_KEYS.THEME, 'homey_sage');
+  const raw = getStored<string>(STORAGE_KEYS.THEME, 'midnight_luxury');
   return normalizePanelTheme(raw);
 };
 
@@ -3048,9 +3394,7 @@ export const setAppTheme = (theme: PanelTheme) => {
 export const getAppThemeMode = (): ThemeMode => {
   const raw = getStored<string>(STORAGE_KEYS.THEME_MODE, '');
   if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
-  const rawTheme = getStored<string>(STORAGE_KEYS.THEME, '');
-  if (rawTheme === 'midnight_dark' || rawTheme === 'midnight_luxury') return 'dark';
-  return normalizeThemeMode(raw);
+  return 'dark';
 };
 
 export const setAppThemeMode = (mode: ThemeMode) => {
@@ -3078,6 +3422,22 @@ export const getNotificationSettings = (): NotificationSettings => {
 
 export const setNotificationSettings = (settings: NotificationSettings) => {
   setStored(STORAGE_KEYS.NOTIFICATION_SETTINGS, settings);
+};
+
+export const getSecuritySettings = (): SecuritySettings => {
+  const saved = getStored<Partial<SecuritySettings>>(STORAGE_KEYS.SECURITY_SETTINGS, {});
+  const rawMin = Number(saved.idleLogoutMinutes);
+  const rawWarn = Number(saved.idleWarningSeconds);
+  return {
+    idleLogoutMinutes: Number.isFinite(rawMin) && rawMin >= 0 ? Math.min(240, Math.round(rawMin)) : 0,
+    idleWarningSeconds: Number.isFinite(rawWarn) && rawWarn >= 10 ? Math.min(120, Math.round(rawWarn)) : 30,
+  };
+};
+
+export const setSecuritySettings = (settings: SecuritySettings) => {
+  const idleLogoutMinutes = Math.max(0, Math.min(240, Math.round(Number(settings.idleLogoutMinutes) || 0)));
+  const idleWarningSeconds = Math.max(10, Math.min(120, Math.round(Number(settings.idleWarningSeconds) || 30)));
+  setStored(STORAGE_KEYS.SECURITY_SETTINGS, { idleLogoutMinutes, idleWarningSeconds });
 };
 
 type CategoryColorMap = Record<string, Record<string, Record<string, string>>>;
@@ -3161,7 +3521,13 @@ export const getAuthSession = (): AuthSession | null => {
 };
 
 export const logoutAccount = () => {
-  localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+  try {
+    localStorage.setItem(STORAGE_KEYS.MANUAL_LOGOUT, 'true');
+    localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+  } catch {
+    // Ignore storage errors
+  }
+  resolveInteractiveSessionRefresh(null);
   cloudActionHooks.onLogout?.();
   notifyListeners();
 };
@@ -3235,12 +3601,11 @@ export const updateCurrentAccountProfile = async (payload: {
   let resolvedEmail = cleanEmail;
   let resolvedPhone = cleanPhone;
 
-  if (session.token && (typeof navigator === 'undefined' || navigator.onLine)) {
-    const res = await fetch('/api/auth/profile', {
+  if ((session.token || cloudAuthActiveFlag) && (typeof navigator === 'undefined' || navigator.onLine)) {
+    const { res } = await fetchWithAuthRefresh('/api/auth/profile', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
       },
       body: JSON.stringify({
         name: cleanName,
@@ -3255,6 +3620,9 @@ export const updateCurrentAccountProfile = async (payload: {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (res.status === 401) {
+        throw new SessionExpiredError(data?.error);
+      }
       throw new Error(data?.error || 'ذخیره اطلاعات حساب کاربری با خطا مواجه شد.');
     }
     if (data?.session) {
@@ -3267,6 +3635,22 @@ export const updateCurrentAccountProfile = async (payload: {
     if (data?.userContact) {
       resolvedEmail = data.userContact.email ?? resolvedEmail;
       resolvedPhone = data.userContact.phone ?? resolvedPhone;
+    }
+
+    // Keep local offline user cache & passwordHash synced with online server updates
+    const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+    const localIdx = users.findIndex(
+      (u) => u.id === session.userId || (session.username && u.username === session.username)
+    );
+    if (localIdx >= 0) {
+      users[localIdx] = {
+        ...users[localIdx],
+        name: cleanName,
+        email: resolvedEmail ?? users[localIdx].email,
+        phone: resolvedPhone ?? users[localIdx].phone,
+        ...(cleanNewPass ? { passwordHash: hashPasswordClient(cleanNewPass) } : {}),
+      };
+      setStored(STORAGE_KEYS.USERS, users);
     }
   } else {
     const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
@@ -3445,7 +3829,7 @@ export const registerAccount = async (payload: {
 
   let serverSession: AuthSession | null = null;
   try {
-    const res = await fetch('/api/auth/register', {
+    const res = await fetchWithTimeout('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3456,7 +3840,7 @@ export const registerAccount = async (payload: {
         password: cleanPassword,
         language: resolvedLang,
       }),
-    });
+    }, 12000);
     if (res.ok) {
       const data = await res.json();
       if (data?.session) serverSession = data.session;
@@ -3465,7 +3849,7 @@ export const registerAccount = async (payload: {
       if (errData?.error) throw new Error(errData.error);
     }
   } catch (err) {
-    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
+    if (!isNetworkOrTimeoutError(err) && err instanceof Error) {
       throw err;
     }
   }
@@ -3482,23 +3866,6 @@ export const registerAccount = async (payload: {
     createdAt: new Date().toISOString(),
   };
 
-  let redeemedInvite: InviteToken | null = null;
-  if (trimmedInviteCode) {
-    redeemedInvite = await redeemInviteCode(trimmedInviteCode, {
-      name: cleanName,
-      identifier: cleanContact || cleanUsername,
-    });
-  } else {
-    ensureCleanHomeForUser({
-      ownerId: newUser.id,
-      ownerName: cleanName,
-      language: resolvedLang,
-      email: newUser.email,
-      phone: newUser.phone,
-      forceCreateNew: true,
-    });
-  }
-
   setStored(STORAGE_KEYS.USERS, [newUser, ...users]);
 
   const session: AuthSession = serverSession || {
@@ -3510,8 +3877,38 @@ export const registerAccount = async (payload: {
     loggedInAt: new Date().toISOString(),
   };
 
-  setStored(STORAGE_KEYS.AUTH_SESSION, session);
+  try {
+    localStorage.removeItem(STORAGE_KEYS.MANUAL_LOGOUT);
+  } catch {
+    // Ignore
+  }
+  setCloudAuthActiveFlag(false);
   setStored(STORAGE_KEYS.LANGUAGE, resolvedLang);
+
+  let redeemedInvite: InviteToken | null = null;
+  if (trimmedInviteCode) {
+    redeemedInvite = await redeemInviteCode(trimmedInviteCode, {
+      name: cleanName,
+      identifier: cleanContact || cleanUsername,
+    });
+  } else {
+    const pulledCount = session.token
+      ? await pullServerSyncBundle(session.token, { forceEvenIfCloud: true })
+      : 0;
+    if (pulledCount === 0 && getHomesForSession(session).length === 0) {
+      ensureCleanHomeForUser({
+        ownerId: newUser.id,
+        ownerName: cleanName,
+        username: newUser.username,
+        language: resolvedLang,
+        email: newUser.email,
+        phone: newUser.phone,
+        forceCreateNew: true,
+      });
+    }
+  }
+
+  setStored(STORAGE_KEYS.AUTH_SESSION, session);
   void pushServerSyncBundle(session.token);
 
   return { session, redeemedInvite };
@@ -3524,18 +3921,30 @@ export const loginAccount = async (payload: {
   const cleanId = normalizeAuthIdentifier(payload.username);
   const cleanPassword = payload.password.trim();
 
-  if (containsNonEnglishCharacters(payload.username.trim())) {
+  if (!cleanId || containsNonEnglishCharacters(cleanId)) {
     throw new Error('نام کاربری باید فقط با حروف انگلیسی یا ایمیل/شماره موبایل معتبر وارد شود.');
   }
 
   const users = getStored<UserAccount[]>(STORAGE_KEYS.USERS, []);
+  const findVerifiedLocalUser = (): UserAccount | undefined =>
+    users.find(
+      (u) =>
+        (normalizeEnglishUsername(u.username || '') === cleanId ||
+          normalizeAuthIdentifier(u.identifier) === cleanId ||
+          (u.email && u.email.toLowerCase() === cleanId) ||
+          (u.phone && u.phone === cleanId.replace(/[\s()-]/g, ''))) &&
+        u.passwordHash === hashPasswordClient(cleanPassword)
+    );
+
+  let serverMissingOrUnavailable = false;
+  let serverDownError = false;
 
   try {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetchWithTimeout('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: cleanId, identifier: cleanId, password: cleanPassword }),
-    });
+    }, 12000);
     if (res.ok) {
       const data = await res.json();
       if (data?.session) {
@@ -3564,48 +3973,216 @@ export const loginAccount = async (payload: {
         } else {
           setStored(STORAGE_KEYS.USERS, [syncedUser, ...users]);
         }
-        setStored(STORAGE_KEYS.AUTH_SESSION, session);
-        setStored(STORAGE_KEYS.LANGUAGE, session.language || 'fa');
-        if (session.token && !cloudAuthActiveFlag) {
-          await pullServerSyncBundle(session.token);
+
+        try {
+          localStorage.removeItem(STORAGE_KEYS.MANUAL_LOGOUT);
+        } catch {
+          // Ignore
         }
+        setCloudAuthActiveFlag(false);
+        setStored(STORAGE_KEYS.LANGUAGE, session.language || 'fa');
+
+        if (session.token) {
+          await pullServerSyncBundle(session.token, { forceEvenIfCloud: true });
+        }
+        let visibleHomes = getHomesForSession(session);
+        if (visibleHomes.length === 0) {
+          const fallbackHome = ensureCleanHomeForUser({
+            ownerId: session.userId,
+            ownerName: session.name,
+            username: session.username,
+            language: session.language || 'fa',
+            email: syncedUser.email,
+            phone: syncedUser.phone,
+          });
+          visibleHomes = [fallbackHome];
+        }
+        const currentActive = getActiveHomeId();
+        if (visibleHomes.length > 0 && !visibleHomes.some((h) => h.id === currentActive)) {
+          setActiveHomeId(visibleHomes[0].id);
+        }
+
+        // Write AUTH_SESSION AFTER homes & bundle hydration so AuthGate unmounts with ready state
+        setStored(STORAGE_KEYS.AUTH_SESSION, session);
         return session;
       }
     } else if (res.status === 400 || res.status === 401) {
-      // Only check local offline account if it doesn't exist on server yet AND local hash matches;
-      // actually if server explicitly returned 401, reject unless account isn't on server?
-      // Since .data/auth-users.json persists server accounts, check if local legacy account exists:
       const errData = await res.json().catch(() => null);
-      throw new Error(errData?.error || 'نام کاربری یا رمز عبور مطابقت ندارد.');
+      if (errData?.code === 'USER_NOT_FOUND') {
+        serverMissingOrUnavailable = true;
+      } else {
+        throw new Error(errData?.error || 'نام کاربری یا رمز عبور مطابقت ندارد.');
+      }
+    } else if (res.status >= 500) {
+      serverMissingOrUnavailable = true;
+      serverDownError = true;
+    } else {
+      const errData = await res.json().catch(() => null);
+      throw new Error(errData?.error || 'ورود به حساب کاربری با خطا مواجه شد.');
     }
   } catch (err) {
-    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
+    if (!isNetworkOrTimeoutError(err) && err instanceof Error) {
       throw err;
     }
-    // Offline fallback only when network fetch fails
-    const localUser = users.find(
-      (u) =>
-        normalizeEnglishUsername(u.username || '') === cleanId ||
-        normalizeAuthIdentifier(u.identifier) === cleanId ||
-        (u.email && u.email.toLowerCase() === cleanId) ||
-        (u.phone && u.phone === cleanId.replace(/[\s()-]/g, ''))
-    );
-    if (localUser && localUser.passwordHash === hashPasswordClient(cleanPassword)) {
-      const session: AuthSession = {
+    serverMissingOrUnavailable = true;
+    serverDownError = true;
+  }
+
+  if (serverMissingOrUnavailable) {
+    const localUser = findVerifiedLocalUser();
+    if (localUser) {
+      let restoredSession: AuthSession | null = null;
+      const memberFallbackEmail = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []).find(
+        (m) =>
+          (m.userId === localUser.id ||
+            m.uid === localUser.id ||
+            (localUser.username && m.username === localUser.username)) &&
+          m.email &&
+          isValidEmailAddress(m.email)
+      )?.email;
+      const resolvedRecoveryEmail =
+        localUser.email && isValidEmailAddress(localUser.email)
+          ? localUser.email
+          : memberFallbackEmail;
+
+      const rawFallbackUsername = localUser.username || localUser.identifier || 'homeyar_user';
+      const sanitizedFallbackUsername = isValidEnglishUsername(rawFallbackUsername)
+        ? normalizeEnglishUsername(rawFallbackUsername)
+        : (rawFallbackUsername.split('@')[0] || 'homeyar_user')
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]/g, '_')
+            .replace(/^[^a-z0-9]+/, 'u_')
+            .padEnd(3, '0')
+            .slice(0, 32);
+
+      // If account exists in this browser and server lost it, re-sync safely
+      if (!serverDownError) {
+        try {
+          const regRes = await fetchWithTimeout('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: localUser.name,
+              username: sanitizedFallbackUsername,
+              identifier: sanitizedFallbackUsername,
+              contact: resolvedRecoveryEmail,
+              phone: localUser.phone,
+              password: cleanPassword,
+              language: localUser.language,
+              rehydrateWithoutEmail: !resolvedRecoveryEmail,
+            }),
+          }, 10000);
+          if (regRes.ok) {
+            const regData = await regRes.json();
+            if (regData?.session) {
+              restoredSession = regData.session as AuthSession;
+            }
+          } else if (regRes.status === 409) {
+            const retryLogin = await fetchWithTimeout('/api/auth/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                username: sanitizedFallbackUsername,
+                identifier: sanitizedFallbackUsername,
+                password: cleanPassword,
+              }),
+            }, 10000);
+            if (retryLogin.ok) {
+              const retryData = await retryLogin.json();
+              if (retryData?.session) {
+                restoredSession = retryData.session as AuthSession;
+              }
+            }
+          }
+        } catch {
+          // Proceed with verified local session when offline
+        }
+      }
+
+      if (restoredSession && restoredSession.userId !== localUser.id && !cloudAuthActiveFlag) {
+        const oldUserId = localUser.id;
+        const nextUserId = restoredSession.userId;
+        setStored(
+          STORAGE_KEYS.USERS,
+          users.map((u) =>
+            u.id === oldUserId
+              ? { ...u, id: nextUserId, username: restoredSession!.username || u.username }
+              : u
+          )
+        );
+        const allHomes = getHomes();
+        if (allHomes.some((h) => h.ownerId === oldUserId)) {
+          setStored(
+            STORAGE_KEYS.HOMES,
+            allHomes.map((h) => (h.ownerId === oldUserId ? { ...h, ownerId: nextUserId } : h))
+          );
+        }
+        const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+        if (
+          allMembers.some(
+            (m) => m.userId === oldUserId || m.uid === oldUserId
+          )
+        ) {
+          setStored(
+            STORAGE_KEYS.MEMBERS,
+            allMembers.map((m) =>
+              m.userId === oldUserId || m.uid === oldUserId
+                ? {
+                    ...m,
+                    userId: nextUserId,
+                    uid: nextUserId,
+                    username: m.username || restoredSession!.username,
+                  }
+                : m
+            )
+          );
+        }
+      }
+
+      const session: AuthSession = restoredSession || {
         userId: localUser.id,
         name: localUser.name,
-        username: localUser.username || localUser.identifier,
-        identifier: localUser.username || localUser.identifier,
+        username: sanitizedFallbackUsername,
+        identifier: sanitizedFallbackUsername,
         language: localUser.language,
         loggedInAt: new Date().toISOString(),
       };
-      setStored(STORAGE_KEYS.AUTH_SESSION, session);
+      try {
+        localStorage.removeItem(STORAGE_KEYS.MANUAL_LOGOUT);
+      } catch {
+        // Ignore
+      }
+      setCloudAuthActiveFlag(false);
       setStored(STORAGE_KEYS.LANGUAGE, localUser.language);
+      let visibleHomes = getHomesForSession(session);
+      if (visibleHomes.length === 0) {
+        const fallbackHome = ensureCleanHomeForUser({
+          ownerId: session.userId,
+          ownerName: session.name,
+          username: session.username,
+          language: localUser.language || 'fa',
+          email: localUser.email,
+          phone: localUser.phone,
+        });
+        visibleHomes = [fallbackHome];
+      }
+      const currentActive = getActiveHomeId();
+      if (visibleHomes.length > 0 && !visibleHomes.some((h) => h.id === currentActive)) {
+        setActiveHomeId(visibleHomes[0].id);
+      }
+      setStored(STORAGE_KEYS.AUTH_SESSION, session);
+      if (session.token) {
+        void pushServerSyncBundle(session.token, { forceOverwrite: true });
+      }
       return session;
+    }
+
+    if (serverDownError) {
+      throw new Error('ارتباط با سرور احراز هویت برقرار نشد. لطفاً اتصال اینترنت یا وضعیت سرور را بررسی کنید.');
     }
   }
 
-  throw new Error('نام کاربری یا رمز عبور نادرست است. در صورت عدم ثبت‌نام، ابتدا ثبت‌نام کنید.');
+  throw new Error('نام کاربری یا رمز عبور مطابقت ندارد. در صورت نداشتن حساب، ابتدا ثبت‌نام کنید.');
 };
 
 export const normalizeAuthIdentifier = (raw: string): string =>
@@ -3621,12 +4198,18 @@ export const getRegisteredUsers = (): UserAccount[] => {
 
 export const findUserForMember = (member: FamilyMember): UserAccount | undefined => {
   const users = getRegisteredUsers();
+  const memberUserId = member.userId || member.uid || '';
+  const memberUsername = member.username ? normalizeEnglishUsername(member.username) : '';
   const phoneNorm = member.phone ? normalizeAuthIdentifier(member.phone) : '';
   const emailNorm = member.email ? normalizeAuthIdentifier(member.email) : '';
   const nameNorm = member.name.trim().toLowerCase();
 
   return users.find(
     (u) =>
+      (memberUserId && u.id === memberUserId) ||
+      (memberUsername &&
+        (normalizeEnglishUsername(u.username || '') === memberUsername ||
+          normalizeAuthIdentifier(u.identifier) === memberUsername)) ||
       (phoneNorm && (u.phone === phoneNorm || normalizeAuthIdentifier(u.identifier) === phoneNorm)) ||
       (emailNorm && (u.email === emailNorm || normalizeAuthIdentifier(u.identifier) === emailNorm)) ||
       u.name.trim().toLowerCase() === nameNorm
@@ -3635,6 +4218,7 @@ export const findUserForMember = (member: FamilyMember): UserAccount | undefined
 
 export const registerMemberAccountByAdmin = async (payload: {
   homeId: string;
+  homeName?: string;
   name: string;
   username: string;
   phone?: string;
@@ -3669,14 +4253,60 @@ export const registerMemberAccountByAdmin = async (payload: {
     throw new Error('فرمت آدرس ایمیل وارد شده معتبر نیست.');
   }
 
+  const requestBody = JSON.stringify({
+    homeId: payload.homeId,
+    homeName: payload.homeName || getHomes().find((h) => h.id === payload.homeId)?.name || 'خانه من',
+    name: cleanName,
+    username: cleanUsername,
+    identifier: cleanUsername,
+    email: cleanEmail || undefined,
+    phone: cleanPhone || undefined,
+    password: cleanPassword,
+    language: resolvedLang,
+    role: payload.role,
+    relation: payload.relation.trim() || 'عضو خانواده',
+    avatar: payload.avatar || '👨‍💻',
+  });
+
+  let serverUserId: string | undefined;
+  let activeToken: string | undefined = getAuthSession()?.token;
+  try {
+    const { res, usedToken } = await fetchWithAuthRefresh('/api/auth/admin-register-member', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: requestBody,
+    });
+    activeToken = usedToken || getAuthSession()?.token;
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (typeof data?.userId === 'string' && data.userId) {
+        serverUserId = data.userId;
+      }
+    } else {
+      const errData = await res.json().catch(() => null);
+      if (res.status === 401) {
+        throw new SessionExpiredError(errData?.error);
+      }
+      if (errData?.error) throw new Error(errData.error);
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
+      throw err;
+    }
+  }
+
   const users = getRegisteredUsers();
   const existingIdx = users.findIndex(
     (u) =>
+      (serverUserId && u.id === serverUserId) ||
       normalizeEnglishUsername(u.username || u.identifier) === cleanUsername ||
       normalizeAuthIdentifier(u.identifier) === cleanUsername
   );
+  const resolvedUserId =
+    serverUserId || (existingIdx >= 0 ? users[existingIdx].id : `usr_${Date.now()}`);
+
   const newUser: UserAccount = {
-    id: existingIdx >= 0 ? users[existingIdx].id : `usr_${Date.now()}`,
+    id: resolvedUserId,
     name: cleanName,
     username: cleanUsername,
     identifier: cleanUsername,
@@ -3695,42 +4325,14 @@ export const registerMemberAccountByAdmin = async (payload: {
     setStored(STORAGE_KEYS.USERS, [newUser, ...users]);
   }
 
-  const session = getAuthSession();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (session?.token) {
-    headers.Authorization = `Bearer ${session.token}`;
-  }
-
-  try {
-    const res = await fetch('/api/auth/admin-register-member', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        name: cleanName,
-        username: cleanUsername,
-        identifier: cleanUsername,
-        email: cleanEmail || undefined,
-        phone: cleanPhone || undefined,
-        password: cleanPassword,
-        language: resolvedLang,
-        role: payload.role,
-      }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => null);
-      if (errData?.error) throw new Error(errData.error);
-    }
-  } catch (err) {
-    if (err instanceof Error && !err.message.toLowerCase().includes('fetch')) {
-      throw err;
-    }
-  }
-
   const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, INITIAL_FAMILY_MEMBERS);
   const existingMember = allMembers.find(
     (m) =>
       m.homeId === payload.homeId &&
-      ((cleanPhone && m.phone && normalizeAuthIdentifier(m.phone) === cleanPhone) ||
+      (m.userId === resolvedUserId ||
+        m.uid === resolvedUserId ||
+        (m.username && normalizeEnglishUsername(m.username) === cleanUsername) ||
+        (cleanPhone && m.phone && normalizeAuthIdentifier(m.phone) === cleanPhone) ||
         (cleanEmail && m.email && normalizeAuthIdentifier(m.email) === cleanEmail) ||
         m.name.trim().toLowerCase() === cleanName.toLowerCase())
   );
@@ -3739,6 +4341,9 @@ export const registerMemberAccountByAdmin = async (payload: {
   if (existingMember) {
     resolvedMember = {
       ...existingMember,
+      userId: resolvedUserId,
+      uid: resolvedUserId,
+      username: cleanUsername,
       name: cleanName,
       relation: payload.relation.trim() || existingMember.relation,
       role: payload.role,
@@ -3750,6 +4355,9 @@ export const registerMemberAccountByAdmin = async (payload: {
   } else {
     resolvedMember = addFamilyMember({
       homeId: payload.homeId,
+      userId: resolvedUserId,
+      uid: resolvedUserId,
+      username: cleanUsername,
       name: cleanName,
       relation: payload.relation.trim() || 'عضو خانواده',
       role: payload.role,
@@ -3767,6 +4375,9 @@ export const registerMemberAccountByAdmin = async (payload: {
     targetMemberName: cleanName,
     type: 'system',
   });
+
+  // Immediately mirror full home bundle to server so the new user can sign in from any browser/device
+  await pushServerSyncBundle(activeToken, { allowInCloudMode: true, forceOverwrite: true });
 
   return { user: newUser, member: resolvedMember };
 };
@@ -4006,25 +4617,31 @@ export const resetPasswordByAdmin = async (payload: {
     throw new Error('نام کاربری باید فقط با حروف و اعداد انگلیسی وارد شود.');
   }
 
-  const session = getAuthSession();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (session?.token) {
-    headers.Authorization = `Bearer ${session.token}`;
-  }
-
+  let serverUserId: string | undefined;
+  let activeToken: string | undefined = getAuthSession()?.token;
   try {
-    const res = await fetch('/api/auth/reset-password', {
+    const { res, usedToken } = await fetchWithAuthRefresh('/api/auth/reset-password', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        homeId: payload.homeId,
         mode: 'admin',
         identifier: cleanId,
         newPassword: cleanPass,
         name: payload.memberName.trim(),
       }),
     });
-    if (!res.ok) {
+    activeToken = usedToken || getAuthSession()?.token;
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (typeof data?.userId === 'string' && data.userId) {
+        serverUserId = data.userId;
+      }
+    } else {
       const errData = await res.json().catch(() => null);
+      if (res.status === 401) {
+        throw new SessionExpiredError(errData?.error);
+      }
       if (errData?.error) throw new Error(errData.error);
     }
   } catch (err) {
@@ -4036,15 +4653,18 @@ export const resetPasswordByAdmin = async (payload: {
   const users = getRegisteredUsers();
   const idx = users.findIndex(
     (u) =>
+      (serverUserId && u.id === serverUserId) ||
       normalizeEnglishUsername(u.username || '') === cleanId ||
       normalizeAuthIdentifier(u.identifier) === cleanId ||
       u.name.trim().toLowerCase() === payload.memberName.trim().toLowerCase()
   );
 
+  const resolvedUserId = serverUserId || (idx >= 0 ? users[idx].id : `usr_${Date.now()}`);
   let updatedUser: UserAccount;
   if (idx >= 0) {
     updatedUser = {
       ...users[idx],
+      id: resolvedUserId,
       username: cleanId,
       identifier: cleanId,
       passwordHash: hashPasswordClient(cleanPass),
@@ -4054,7 +4674,7 @@ export const resetPasswordByAdmin = async (payload: {
     setStored(STORAGE_KEYS.USERS, nextUsers);
   } else {
     updatedUser = {
-      id: `usr_${Date.now()}`,
+      id: resolvedUserId,
       name: payload.memberName.trim(),
       username: cleanId,
       identifier: cleanId,
@@ -4065,6 +4685,26 @@ export const resetPasswordByAdmin = async (payload: {
     setStored(STORAGE_KEYS.USERS, [updatedUser, ...users]);
   }
 
+  // Bind userId & username onto the matching FamilyMember in this home
+  const members = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
+  const normMemName = payload.memberName.trim().toLowerCase();
+  const matchedMem = members.find(
+    (m) =>
+      m.homeId === payload.homeId &&
+      (m.userId === resolvedUserId ||
+        m.uid === resolvedUserId ||
+        (m.username && normalizeEnglishUsername(m.username) === cleanId) ||
+        m.name.trim().toLowerCase() === normMemName)
+  );
+  if (matchedMem) {
+    updateFamilyMember({
+      ...matchedMem,
+      userId: resolvedUserId,
+      uid: resolvedUserId,
+      username: cleanId,
+    });
+  }
+
   addNotification({
     homeId: payload.homeId,
     title: `بازنشانی رمز عبور برای ${payload.memberName}`,
@@ -4072,6 +4712,8 @@ export const resetPasswordByAdmin = async (payload: {
     targetMemberName: payload.memberName,
     type: 'system',
   });
+
+  await pushServerSyncBundle(activeToken, { allowInCloudMode: true, forceOverwrite: true });
 
   return updatedUser;
 };
@@ -4142,18 +4784,26 @@ export const createHomeInvite = async (payload: {
   }
 
   try {
-    const session = getAuthSession();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (session?.token) {
-      headers.Authorization = `Bearer ${session.token}`;
-    }
-    await fetch('/api/invites/create', {
+    const { res } = await fetchWithAuthRefresh('/api/invites/create', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(invite),
     });
-  } catch {
-    // Works offline locally too
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      if (res.status === 401) {
+        throw new SessionExpiredError(errData?.error);
+      }
+      if (res.status === 403 && errData?.error) {
+        throw new Error(errData.error);
+      }
+    }
+  } catch (err) {
+    if (err instanceof SessionExpiredError) throw err;
+    if (err instanceof Error && !err.message.toLowerCase().includes('fetch') && err.message.includes('فقط مدیر')) {
+      throw err;
+    }
+    // Works offline locally when server unreachable
   }
 
   const all = getStored<InviteToken[]>(STORAGE_KEYS.INVITES, []);
@@ -4191,7 +4841,7 @@ export const updateHomeInvite = async (
   }
 
   try {
-    await fetch(`/api/invites/${encodeURIComponent(code)}`, {
+    await fetchWithAuthRefresh(`/api/invites/${encodeURIComponent(code)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -4221,7 +4871,7 @@ export const deleteHomeInvite = async (code: string): Promise<void> => {
   }
 
   try {
-    await fetch(`/api/invites/${encodeURIComponent(code)}`, {
+    await fetchWithAuthRefresh(`/api/invites/${encodeURIComponent(code)}`, {
       method: 'DELETE',
     });
   } catch {
@@ -4261,7 +4911,7 @@ export const lookupInviteCode = async (rawCode: string): Promise<InviteToken | n
   }
 
   try {
-    const res = await fetch(`/api/invites/${encodeURIComponent(code)}`);
+    const res = await fetchWithTimeout(`/api/invites/${encodeURIComponent(code)}`, {}, 8000);
     if (res.ok) {
       const data = await res.json();
       if (data?.invite) return data.invite as InviteToken;
@@ -4291,11 +4941,11 @@ export const redeemInviteCode = async (
     if (session?.token) {
       headers.Authorization = `Bearer ${session.token}`;
     }
-    const res = await fetch('/api/invites/redeem', {
+    const res = await fetchWithTimeout('/api/invites/redeem', {
       method: 'POST',
       headers,
       body: JSON.stringify({ code }),
-    });
+    }, 10000);
     if (res.ok) {
       const data = await res.json();
       if (data?.invite) invite = data.invite;
@@ -4310,7 +4960,7 @@ export const redeemInviteCode = async (
 
   // Pull server-synced home bundle if joining via non-Google session
   if (!cloudAuthActiveFlag) {
-    await pullServerSyncBundle();
+    await pullServerSyncBundle(undefined, { forceEvenIfCloud: true });
   }
 
   // Ensure invited home exists locally (if redeemed from another browser/device session)
@@ -4327,26 +4977,42 @@ export const redeemInviteCode = async (
       ownerId: 'owner_invited',
       ownerName: invite.createdByName,
       userRole: invite.role,
-      image: '/src/assets/images/homeyar_hero_home_1794470075027.jpg',
+      image: defaultHeroHomeImg,
       createdAt: getTodayPersian().str,
     };
     setStored(STORAGE_KEYS.HOMES, [importedHome, ...homes]);
   }
 
-  // Add user to home members roster if not already there
+  const activeSession = getAuthSession();
+  // Add user to home members roster (or bind userId/uid/username on existing record)
   const allMembers = getStored<FamilyMember[]>(STORAGE_KEYS.MEMBERS, []);
-  const alreadyMember = allMembers.some(
+  const existingIdx = allMembers.findIndex(
     (m) =>
       m.homeId === invite!.homeId &&
-      (m.name.trim().toLowerCase() === userInfo.name.trim().toLowerCase() ||
+      ((activeSession?.userId && (m.userId === activeSession.userId || m.uid === activeSession.userId)) ||
+        (activeSession?.username &&
+          m.username &&
+          normalizeEnglishUsername(m.username) === normalizeEnglishUsername(activeSession.username)) ||
+        m.name.trim().toLowerCase() === userInfo.name.trim().toLowerCase() ||
         (m.email && m.email.toLowerCase() === userInfo.identifier.toLowerCase()) ||
         (m.phone && m.phone === userInfo.identifier))
   );
 
-  if (!alreadyMember) {
+  if (existingIdx >= 0) {
+    const nextMembers = [...allMembers];
+    nextMembers[existingIdx] = {
+      ...nextMembers[existingIdx],
+      ...(activeSession?.userId ? { userId: activeSession.userId, uid: activeSession.userId } : {}),
+      ...(activeSession?.username ? { username: activeSession.username } : {}),
+      isCurrentUser: true,
+    };
+    setStored(STORAGE_KEYS.MEMBERS, nextMembers);
+  } else {
     const newMember: FamilyMember = {
       id: `mem_${Date.now()}`,
       homeId: invite.homeId,
+      ...(activeSession?.userId ? { userId: activeSession.userId, uid: activeSession.userId } : {}),
+      ...(activeSession?.username ? { username: activeSession.username } : {}),
       name: userInfo.name,
       relation: invite.relation || 'عضو خانواده',
       role: invite.role,
@@ -4379,6 +5045,10 @@ export const redeemInviteCode = async (
     targetMemberName: invite.createdByName,
     type: 'system',
   });
+
+  if (activeSession?.token) {
+    void pushServerSyncBundle(activeSession.token, { allowInCloudMode: true });
+  }
 
   return invite;
 };

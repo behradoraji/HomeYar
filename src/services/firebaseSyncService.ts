@@ -58,6 +58,7 @@ import {
   readStoredRaw,
   registerCloudActionHooks,
   registerCloudWriteHook,
+  scheduleServerSyncPush,
   setCloudAuthActiveFlag,
   STORAGE_KEYS,
 } from './storageService';
@@ -212,11 +213,11 @@ const sanitizeForSubcollection = (
   const id = sanitizeId(item.id, sub);
   switch (sub) {
     case 'members': {
-      const m = item as FamilyMember & { uid?: string };
+      const m = item as FamilyMember & { uid?: string; userId?: string };
       return stripUndefined({
         id,
         homeId,
-        uid: clampOptionalStr(m.uid || (m.isCurrentUser ? auth.currentUser?.uid : undefined), 128),
+        uid: clampOptionalStr(m.uid || m.userId || (m.isCurrentUser ? auth.currentUser?.uid : undefined), 128),
         name: clampStr(m.name || 'عضو خانواده', 120),
         relation: clampStr(m.relation || 'عضو خانواده', 80),
         role: ['owner', 'admin', 'member', 'guest'].includes(m.role) ? m.role : 'member',
@@ -640,7 +641,26 @@ const flushCloudSubcollectionToLocal = (sub: SubCollectionName) => {
   const localOnlyItems = localCurrent.filter(
     (item) => item?.homeId && !syncedHomeIds.has(item.homeId)
   );
-  mirrorStorageKeyFromCloud(storageKey, [...cloudItems, ...localOnlyItems]);
+
+  const mergedCloudItems =
+    sub === 'members'
+      ? cloudItems.map((cm) => {
+          const localMatch = localCurrent.find(
+            (lm) => lm?.id === cm?.id && lm?.homeId === cm?.homeId
+          );
+          const resolvedUid = cm?.uid || localMatch?.userId || localMatch?.uid;
+          return {
+            ...cm,
+            ...(resolvedUid ? { uid: resolvedUid, userId: localMatch?.userId || resolvedUid } : {}),
+            ...(localMatch?.username ? { username: localMatch.username } : {}),
+            email: cm?.email ?? localMatch?.email ?? '',
+            phone: cm?.phone ?? localMatch?.phone ?? '',
+          };
+        })
+      : cloudItems;
+
+  mirrorStorageKeyFromCloud(storageKey, [...mergedCloudItems, ...localOnlyItems]);
+  scheduleServerSyncPush({ allowInCloudMode: true });
 };
 
 const attachHomeSubcollections = (homeId: string) => {
@@ -1164,6 +1184,60 @@ export const initFirebaseSync = (): (() => void) => {
         ...(payload.avatar ? { avatar: payload.avatar } : {}),
       });
     },
+    onRefreshServerToken: async () => {
+      try {
+        await auth.authStateReady();
+      } catch {
+        // Ignore authStateReady failure and inspect auth.currentUser directly
+      }
+      const user = auth.currentUser;
+      if (!user) return null;
+
+      const exchangeIdToken = async (forceRefresh: boolean): Promise<string | null> => {
+        const idToken = await user.getIdToken(forceRefresh);
+        if (!idToken) return null;
+        const tokenRes = await fetch('/api/auth/google-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        });
+        if (!tokenRes.ok) return null;
+        const tokenData = await tokenRes.json().catch(() => null);
+        return typeof tokenData?.token === 'string' && tokenData.token ? tokenData.token : null;
+      };
+
+      try {
+        let token = await exchangeIdToken(false);
+        if (!token) {
+          token = await exchangeIdToken(true);
+        }
+        if (token) {
+          const existingSession = readStoredRaw<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+          const currentLang = readStoredRaw<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');
+          const nextSession: AuthSession = existingSession
+            ? {
+                ...existingSession,
+                token,
+                loggedInAt: new Date().toISOString(),
+              }
+            : {
+                userId: user.uid,
+                name: user.displayName || user.email?.split('@')[0] || 'کاربر خانه‌یار',
+                username: (user.email?.split('@')[0] || 'homeyar_user')
+                  .toLowerCase()
+                  .replace(/[^a-z0-9._-]/g, '_'),
+                identifier: user.email || user.uid,
+                language: currentLang,
+                loggedInAt: new Date().toISOString(),
+                token,
+              };
+          mirrorStorageKeyFromCloud(STORAGE_KEYS.AUTH_SESSION, nextSession);
+        }
+        return token;
+      } catch {
+        return null;
+      }
+    },
   });
 
   testFirestoreConnection().then((ok) => {
@@ -1172,6 +1246,24 @@ export const initFirebaseSync = (): (() => void) => {
 
   const unsubAuth = onAuthStateChanged(auth, async (user) => {
     cleanupSubListeners();
+
+    const manualLogout =
+      typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_KEYS.MANUAL_LOGOUT) === 'true';
+    const currentLocalSession = readStoredRaw<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
+    if (user && manualLogout && !currentLocalSession) {
+      setCloudAuthActiveFlag(false);
+      await signOutFirebase().catch(() => {});
+      activeHomeDocs = [];
+      emitCloudState({
+        firebaseUid: null,
+        firebaseEmail: null,
+        firebaseDisplayName: null,
+        isSyncing: false,
+        syncedHomesCount: 0,
+      });
+      return;
+    }
+
     setCloudAuthActiveFlag(Boolean(user));
 
     if (!user) {
@@ -1195,22 +1287,55 @@ export const initFirebaseSync = (): (() => void) => {
       error: null,
     });
 
-    // Ensure session mirrors signed-in Google account and holds a valid server Bearer token for SSE/API auth
+    // Ensure session mirrors signed-in Google account and holds a server-verified fresh Bearer token
     let existingSession = readStoredRaw<AuthSession | null>(STORAGE_KEYS.AUTH_SESSION, null);
-    if (!existingSession || existingSession.userId !== user.uid || !existingSession.token) {
+    const sessionAgeMs = existingSession?.loggedInAt
+      ? Date.now() - Date.parse(existingSession.loggedInAt)
+      : Number.POSITIVE_INFINITY;
+    let needsFreshToken =
+      !existingSession ||
+      existingSession.userId !== user.uid ||
+      !existingSession.token ||
+      !Number.isFinite(sessionAgeMs) ||
+      sessionAgeMs > 5 * 24 * 60 * 60 * 1000;
+
+    if (!needsFreshToken && existingSession?.token && navigator.onLine !== false) {
+      try {
+        const verifyRes = await fetch('/api/auth/session', {
+          headers: { Authorization: `Bearer ${existingSession.token}` },
+        });
+        if (verifyRes.status === 401) {
+          needsFreshToken = true;
+        }
+      } catch {
+        // Offline / network glitch — keep local session intact
+      }
+    }
+
+    if (needsFreshToken) {
       const currentLang = readStoredRaw<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');
       let serverToken: string | undefined = existingSession?.token;
       try {
-        const idToken = await user.getIdToken();
+        let idToken = await user.getIdToken(false);
         if (idToken) {
-          const tokenRes = await fetch('/api/auth/google-session', {
+          let tokenRes = await fetch('/api/auth/google-session', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ idToken }),
           });
+          if (tokenRes.status === 401) {
+            idToken = await user.getIdToken(true);
+            tokenRes = await fetch('/api/auth/google-session', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken }),
+            });
+          }
           if (tokenRes.ok) {
-            const tokenData = await tokenRes.json();
-            if (tokenData?.token) serverToken = tokenData.token;
+            const tokenData = await tokenRes.json().catch(() => null);
+            if (typeof tokenData?.token === 'string' && tokenData.token) {
+              serverToken = tokenData.token;
+            }
           }
         }
       } catch {
@@ -1227,43 +1352,51 @@ export const initFirebaseSync = (): (() => void) => {
             .replace(/[^a-z0-9._-]/g, '_'),
         identifier: existingSession?.identifier || user.email || user.uid,
         language: existingSession?.language || currentLang,
-        loggedInAt: existingSession?.loggedInAt || new Date().toISOString(),
+        loggedInAt: serverToken ? new Date().toISOString() : existingSession?.loggedInAt || new Date().toISOString(),
         token: serverToken,
       };
       mirrorStorageKeyFromCloud(STORAGE_KEYS.AUTH_SESSION, googleSession);
       existingSession = googleSession;
     }
 
-    const currentLang = readStoredRaw<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');
-    const currentTheme = normalizePanelTheme(readStoredRaw<string>(STORAGE_KEYS.THEME, 'homey_sage'));
-    const currentThemeMode = normalizeThemeMode(readStoredRaw<string>(STORAGE_KEYS.THEME_MODE, 'light'));
-    await syncUserPreferencesToCloud(user.uid, {
-      displayName: user.displayName || existingSession?.name || 'کاربر خانه‌یار',
-      email: user.email || undefined,
-      language: currentLang,
-      theme: currentTheme,
-      themeMode: currentThemeMode,
-      avatar: user.photoURL || undefined,
-    });
+    let resolvedLang = readStoredRaw<AppLanguage>(STORAGE_KEYS.LANGUAGE, 'fa');
+    let resolvedTheme = normalizePanelTheme(readStoredRaw<string>(STORAGE_KEYS.THEME, 'midnight_luxury'));
+    let resolvedThemeMode = normalizeThemeMode(readStoredRaw<string>(STORAGE_KEYS.THEME_MODE, 'dark'));
+    let hasCloudProfile = false;
 
-    // Restore saved user theme/mode/language if present in Firestore
+    // Restore saved cloud preferences FIRST before pushing local defaults on second-device login
     try {
       const profileSnap = await getDoc(doc(db, 'users', user.uid));
       if (profileSnap.exists()) {
+        hasCloudProfile = true;
         const pData = profileSnap.data();
         if (pData.language === 'fa' || pData.language === 'en') {
+          resolvedLang = pData.language;
           mirrorStorageKeyFromCloud(STORAGE_KEYS.LANGUAGE, pData.language);
         }
         if (typeof pData.theme === 'string') {
-          mirrorStorageKeyFromCloud(STORAGE_KEYS.THEME, normalizePanelTheme(pData.theme));
+          resolvedTheme = normalizePanelTheme(pData.theme);
+          mirrorStorageKeyFromCloud(STORAGE_KEYS.THEME, resolvedTheme);
         }
         if (pData.themeMode === 'light' || pData.themeMode === 'dark' || pData.themeMode === 'system') {
+          resolvedThemeMode = pData.themeMode;
           mirrorStorageKeyFromCloud(STORAGE_KEYS.THEME_MODE, pData.themeMode);
         }
       }
     } catch {
       // Ignore optional preference read failure
     }
+
+    const currentLang = resolvedLang;
+    await syncUserPreferencesToCloud(user.uid, {
+      displayName: user.displayName || existingSession?.name || 'کاربر خانه‌یار',
+      email: user.email || undefined,
+      language: resolvedLang,
+      theme: resolvedTheme,
+      themeMode: resolvedThemeMode,
+      avatar: user.photoURL || undefined,
+      ...(!hasCloudProfile ? {} : {}),
+    });
 
     let initialSnapshotHandled = false;
     let duplicateCleanupStarted = false;
@@ -1380,6 +1513,7 @@ export const initFirebaseSync = (): (() => void) => {
             mirrorStorageKeyFromCloud(STORAGE_KEYS.ACTIVE_HOME_ID, homesFromCloud[0].id);
           }
           homesFromCloud.forEach((h) => attachHomeSubcollections(h.id));
+          scheduleServerSyncPush({ allowInCloudMode: true });
         }
 
         emitCloudState({

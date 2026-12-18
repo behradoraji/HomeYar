@@ -12,19 +12,10 @@ import { formatCurrency, toPersianDigits } from '../../utils/formatters';
 import {
   Wrench,
   Plus,
-  Clock,
-  CheckCircle,
-  AlertTriangle,
-  Phone,
   User,
-  Calendar,
-  RotateCw,
   Search,
-  Filter,
   Edit2,
   Trash2,
-  DollarSign,
-  ShieldCheck,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -46,19 +37,19 @@ interface MaintenanceModuleProps {
 }
 
 const STATUS_LABELS: Record<MaintenanceStatus, { label: string; colorClass: string }> = {
-  reported: { label: 'گزارش شده', colorClass: 'bg-stone-100 text-stone-700' },
-  scheduled: { label: 'نوبت‌دهی شده', colorClass: 'bg-amber-100 text-amber-800' },
-  in_progress: { label: 'در دست اقدام', colorClass: 'bg-blue-100 text-blue-800' },
-  completed: { label: 'تکمیل و رفع شد', colorClass: 'bg-emerald-100 text-emerald-800' },
-  cancelled: { label: 'لغو شده', colorClass: 'bg-stone-100 text-stone-400' },
+  reported: { label: 'گزارش شده', colorClass: 'hy-badge-neutral' },
+  scheduled: { label: 'نوبت‌دهی شده', colorClass: 'hy-badge-warning' },
+  in_progress: { label: 'در دست اقدام', colorClass: 'hy-badge-info' },
+  completed: { label: 'تکمیل و رفع شد', colorClass: 'hy-badge-success' },
+  cancelled: { label: 'لغو شده', colorClass: 'hy-badge-neutral opacity-75' },
 };
 
 const PRIORITY_LABELS: Record<PriorityLevel, { label: string; colorClass: string }> = {
-  low: { label: 'پایین', colorClass: 'text-stone-500' },
-  normal: { label: 'عادی', colorClass: 'text-stone-600' },
-  medium: { label: 'متوسط', colorClass: 'text-amber-700' },
-  high: { label: 'بالا', colorClass: 'text-orange-700 font-semibold' },
-  urgent: { label: 'فوری و اضطراری', colorClass: 'text-rose-700 font-bold' },
+  low: { label: 'پایین', colorClass: 'text-[var(--hy-text-subtle)]' },
+  normal: { label: 'عادی', colorClass: 'text-[var(--hy-text-muted)]' },
+  medium: { label: 'متوسط', colorClass: 'text-[var(--hy-warning-text)]' },
+  high: { label: 'بالا', colorClass: 'text-[var(--hy-warning-text)] font-semibold' },
+  urgent: { label: 'فوری و اضطراری', colorClass: 'text-[var(--hy-danger-text)] font-bold' },
 };
 
 export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
@@ -292,21 +283,21 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {activeTab === 'issues' ? (
             <button
               onClick={handleOpenAddIssue}
-              className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+              className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4 shrink-0" />
               <span>ثبت مشکل یا خرابی جدید</span>
             </button>
           ) : isAdminOrOwner ? (
             <button
               onClick={handleOpenAddSchedule}
-              className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+              className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4 shrink-0" />
               <span>تعریف سرویس دوره‌ای جدید</span>
             </button>
           ) : null}
@@ -314,34 +305,22 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
       </div>
 
       {/* Tabs (Issues vs Periodic Schedules) */}
-      <div className="flex items-center gap-2 border-b pb-1 text-xs font-semibold" style={{ borderColor: 'var(--hy-border)' }}>
+      <div className="hy-segmented overflow-x-auto max-w-full">
         <button
+          type="button"
           onClick={() => setActiveTab('issues')}
-          className={`px-4 py-2 border-b-2 transition-all cursor-pointer ${
-            activeTab === 'issues'
-              ? 'font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+          className={`hy-segmented-btn cursor-pointer shrink-0 ${
+            activeTab === 'issues' ? 'hy-segmented-btn-active' : ''
           }`}
-          style={
-            activeTab === 'issues'
-              ? { borderColor: 'var(--hy-primary)', color: 'var(--hy-primary)' }
-              : undefined
-          }
         >
           گزارش‌های خرابی و تعمیر ({toPersianDigits(maintenanceIssues.length)})
         </button>
         <button
+          type="button"
           onClick={() => setActiveTab('schedules')}
-          className={`px-4 py-2 border-b-2 transition-all cursor-pointer ${
-            activeTab === 'schedules'
-              ? 'font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+          className={`hy-segmented-btn cursor-pointer shrink-0 ${
+            activeTab === 'schedules' ? 'hy-segmented-btn-active' : ''
           }`}
-          style={
-            activeTab === 'schedules'
-              ? { borderColor: 'var(--hy-primary)', color: 'var(--hy-primary)' }
-              : undefined
-          }
         >
           سرویس‌های دوره‌ای و فصلی ({toPersianDigits(schedules.length)})
         </button>
@@ -352,22 +331,22 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
           {/* Search and Status Filter */}
           <div className="hy-card p-4 rounded-xl flex flex-col md:flex-row gap-3 items-center justify-between">
             <div className="relative w-full md:w-80">
-              <Search className="w-4 h-4 text-stone-400 absolute right-3 top-2.5" />
+              <Search className="w-4 h-4 text-[var(--hy-text-subtle)] absolute right-3 top-2.5" />
               <input
                 type="text"
                 placeholder="جستجوی عنوان خرابی، دستگاه یا نام سرویس‌کار..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pr-9 pl-3 py-2 text-xs border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                className="hy-input w-full pr-9 pl-3 py-2 text-xs rounded-xl"
               />
             </div>
 
             <div className="flex items-center gap-2 w-full md:w-auto">
-              <span className="text-xs text-stone-500">وضعیت:</span>
+              <span className="text-xs text-[var(--hy-text-muted)] whitespace-nowrap">وضعیت:</span>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-stone-50 text-stone-700 focus:outline-hidden"
+                className="hy-input w-full md:w-auto px-3 py-2 text-xs rounded-xl cursor-pointer"
               >
                 <option value="all">همه وضعیت‌ها</option>
                 {Object.entries(STATUS_LABELS).map(([key, item]) => (
@@ -382,14 +361,14 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
           {/* Issues List */}
           {filteredIssues.length === 0 ? (
             <div className="hy-card p-12 text-center rounded-2xl space-y-3">
-              <Wrench className="w-10 h-10 text-stone-300 mx-auto" />
+              <Wrench className="w-10 h-10 text-[var(--hy-text-subtle)] mx-auto" />
               <h3 className="text-sm font-bold text-[var(--hy-text)]">هیچ مورد تعمیری ثبت نشده است</h3>
               <p className="text-xs text-[var(--hy-text-muted)] max-w-sm mx-auto">
                 خوشبختانه همه دستگاه‌ها در سلامت کامل هستند یا موردی با این فیلتر وجود ندارد.
               </p>
               <button
                 onClick={handleOpenAddIssue}
-                className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 ثبت اولین گزارش خرابی
               </button>
@@ -402,73 +381,73 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                   id={`hy-maint-issue-${issue.id}`}
                   className={`hy-card p-5 rounded-2xl space-y-3 flex flex-col justify-between transition-all ${
                     highlightedId === issue.id
-                      ? 'ring-2 ring-[var(--hy-primary)] border-[var(--hy-primary)] bg-amber-50/30'
+                      ? 'ring-2 ring-[var(--hy-primary)] border-[var(--hy-primary)] bg-[var(--hy-warning-soft)]'
                       : ''
                   }`}
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <span className="text-[11px] font-semibold text-amber-800">
+                        <span className="text-[11px] font-semibold text-[var(--hy-primary)]">
                           {issue.assetName || 'تجهیزات عمومی'}
                         </span>
-                        <h3 className="text-sm font-bold text-stone-900 leading-snug mt-0.5">
+                        <h3 className="text-sm font-bold text-[var(--hy-text)] leading-snug mt-0.5">
                           {issue.title}
                         </h3>
                       </div>
                       <span
-                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md shrink-0 ${
-                          STATUS_LABELS[issue.status]?.colorClass || 'bg-stone-100'
+                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md shrink-0 whitespace-nowrap ${
+                          STATUS_LABELS[issue.status]?.colorClass || 'hy-badge-neutral'
                         }`}
                       >
                         {STATUS_LABELS[issue.status]?.label || issue.status}
                       </span>
                     </div>
 
-                    <p className="text-xs text-stone-600 leading-relaxed">
+                    <p className="text-xs text-[var(--hy-text-muted)] leading-relaxed">
                       {issue.description}
                     </p>
 
                     {/* Metadata items */}
-                    <div className="grid grid-cols-2 gap-2 text-[11px] text-stone-500 pt-2 border-t border-stone-100">
+                    <div className="grid grid-cols-2 gap-2 text-[11px] text-[var(--hy-text-muted)] pt-2 border-t border-[var(--hy-border)]">
                       <div>
-                        <span className="text-stone-400">تاریخ اعلام: </span>
-                        <span>{issue.reportedDate}</span>
+                        <span className="text-[var(--hy-text-subtle)]">تاریخ اعلام: </span>
+                        <span className="tabular-nums">{issue.reportedDate}</span>
                       </div>
                       {issue.scheduledDate && (
                         <div>
-                          <span className="text-stone-400">تاریخ بازدید: </span>
-                          <span>{issue.scheduledDate}</span>
+                          <span className="text-[var(--hy-text-subtle)]">تاریخ بازدید: </span>
+                          <span className="tabular-nums">{issue.scheduledDate}</span>
                         </div>
                       )}
                       <div>
-                        <span className="text-stone-400">اولویت: </span>
+                        <span className="text-[var(--hy-text-subtle)]">اولویت: </span>
                         <span className={PRIORITY_LABELS[issue.priority]?.colorClass}>
                           {PRIORITY_LABELS[issue.priority]?.label}
                         </span>
                       </div>
                       {issue.warrantyMonths ? (
                         <div>
-                          <span className="text-stone-400">گارانتی تعمیر: </span>
-                          <span>{toPersianDigits(issue.warrantyMonths)} ماه</span>
+                          <span className="text-[var(--hy-text-subtle)]">گارانتی تعمیر: </span>
+                          <span className="tabular-nums">{toPersianDigits(issue.warrantyMonths)} ماه</span>
                         </div>
                       ) : null}
                     </div>
 
                     {/* Technician info & cost if available */}
                     {(issue.technicianName || issue.cost) && (
-                      <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-100 flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-1.5 text-stone-700">
-                          <User className="w-3.5 h-3.5 text-stone-400" />
-                          <span>{issue.technicianName || 'تعمیرکار عمومی'}</span>
+                      <div className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between text-xs gap-2">
+                        <div className="flex items-center gap-1.5 text-[var(--hy-text)] min-w-0">
+                          <User className="w-3.5 h-3.5 text-[var(--hy-text-subtle)] shrink-0" />
+                          <span className="truncate">{issue.technicianName || 'تعمیرکار عمومی'}</span>
                           {issue.technicianPhone && (
-                            <span className="text-stone-400 font-mono text-[11px]">
+                            <span className="text-[var(--hy-text-subtle)] font-mono text-[11px] shrink-0">
                               ({issue.technicianPhone})
                             </span>
                           )}
                         </div>
                         {issue.cost ? (
-                          <span className="font-bold text-stone-900 tabular-nums">
+                          <span className="font-bold text-[var(--hy-text)] tabular-nums shrink-0">
                             {formatCurrency(issue.cost)}
                           </span>
                         ) : null}
@@ -477,9 +456,9 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                   </div>
 
                   {/* Actions & Status Quick Change */}
-                  <div className="pt-3 border-t border-stone-100 flex items-center justify-between text-xs">
+                  <div className="pt-3 border-t border-[var(--hy-border)] flex items-center justify-between text-xs">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-stone-400 text-[11px]">وضعیت:</span>
+                      <span className="text-[var(--hy-text-subtle)] text-[11px]">وضعیت:</span>
                       {isAdminOrOwner ? (
                         <select
                           value={issue.status}
@@ -493,7 +472,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                                   : issue.completedDate,
                             })
                           }
-                          className="px-2 py-1 text-[11px] border border-stone-200 rounded-md bg-stone-50 text-stone-700 focus:outline-hidden cursor-pointer"
+                          className="hy-input px-2 py-1 text-[11px] rounded-lg cursor-pointer"
                         >
                           {Object.entries(STATUS_LABELS).map(([key, item]) => (
                             <option key={key} value={key}>
@@ -502,7 +481,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                           ))}
                         </select>
                       ) : (
-                        <span className="text-[11px] font-medium text-stone-700">
+                        <span className="text-[11px] font-medium text-[var(--hy-text)]">
                           {STATUS_LABELS[issue.status]?.label || issue.status}
                         </span>
                       )}
@@ -512,14 +491,14 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => handleOpenEditIssue(issue)}
-                          className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-md cursor-pointer"
+                          className="hy-icon-btn p-1.5 text-[var(--hy-text-muted)] border border-transparent rounded-md cursor-pointer"
                           title="ویرایش"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => setIssueToDelete(issue)}
-                          className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md cursor-pointer"
+                          className="p-1.5 text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] transition-colors rounded-md cursor-pointer"
                           title="حذف"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -542,34 +521,34 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 id={`hy-maint-sched-${sched.id}`}
                 className={`hy-card p-5 rounded-2xl space-y-3 transition-all ${
                   highlightedId === sched.id
-                    ? 'ring-2 ring-[var(--hy-primary)] border-[var(--hy-primary)] bg-amber-50/30'
+                    ? 'ring-2 ring-[var(--hy-primary)] border-[var(--hy-primary)] bg-[var(--hy-warning-soft)]'
                     : ''
                 }`}
               >
-                <div className="flex items-start justify-between">
+                <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="text-[11px] font-semibold text-amber-800">
+                    <span className="text-[11px] font-semibold text-[var(--hy-primary)]">
                       {sched.assetName}
                     </span>
-                    <h3 className="text-sm font-bold text-stone-900 mt-0.5">{sched.title}</h3>
+                    <h3 className="text-sm font-bold text-[var(--hy-text)] mt-0.5">{sched.title}</h3>
                   </div>
-                  <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 rounded-md">
+                  <span className="hy-badge-warning px-2 py-0.5 text-[11px] font-semibold rounded-md shrink-0 whitespace-nowrap tabular-nums">
                     هر {toPersianDigits(sched.frequencyMonths)} ماه
                   </span>
                 </div>
 
-                <p className="text-xs text-stone-600 leading-relaxed bg-stone-50 p-2.5 rounded-lg border border-stone-100">
+                <p className="text-xs text-[var(--hy-text-muted)] leading-relaxed bg-[var(--hy-surface-muted)] p-2.5 rounded-xl border border-[var(--hy-border)]">
                   {sched.instructions}
                 </p>
 
-                <div className="flex items-center justify-between text-xs text-stone-500 pt-2 border-t border-stone-100">
+                <div className="flex items-center justify-between text-xs text-[var(--hy-text-muted)] pt-2 border-t border-[var(--hy-border)] tabular-nums">
                   <div>
-                    <span className="text-stone-400">آخرین اقدام: </span>
+                    <span className="text-[var(--hy-text-subtle)]">آخرین اقدام: </span>
                     <span>{sched.lastDoneDate}</span>
                   </div>
                   <div>
-                    <span className="text-stone-400">سررسید بعدی: </span>
-                    <span className="font-semibold text-amber-900">{sched.nextDueDate}</span>
+                    <span className="text-[var(--hy-text-subtle)]">سررسید بعدی: </span>
+                    <span className="font-semibold text-[var(--hy-warning-text)]">{sched.nextDueDate}</span>
                   </div>
                 </div>
               </div>
@@ -592,8 +571,8 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
         >
           <form onSubmit={handleIssueSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                عنوان مشکل یا شرح خرابی <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                عنوان مشکل یا شرح خرابی <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -603,19 +582,19 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 placeholder={focusedField === 'issueTitle' ? '' : 'مثال: افت فشار بار پکیج، لرزش لباسشویی'}
                 value={formData.title || ''}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   وسیله یا دستگاه مربوطه
                 </label>
                 <select
                   value={formData.assetId || ''}
                   onChange={(e) => setFormData({ ...formData, assetId: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
                 >
                   <option value="">تأسیسات و ساختمان عمومی</option>
                   {assets.map((asset) => (
@@ -627,13 +606,13 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   اولویت اقدام
                 </label>
                 <select
                   value={formData.priority}
                   onChange={(e) => setFormData({ ...formData, priority: e.target.value as any })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
                 >
                   <option value="low">پایین (غیرضروری)</option>
                   <option value="medium">متوسط (عادی)</option>
@@ -644,7 +623,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 توضیحات دقیق علامت خرابی و شواهد
               </label>
               <textarea
@@ -654,13 +633,13 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 onFocus={() => setFocusedField('issueDesc')}
                 onBlur={() => setFocusedField(null)}
                 placeholder={focusedField === 'issueDesc' ? '' : 'شرح علامت خرابی یا کد خطای دستگاه'}
-                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   نام تکنسین یا نمایندگی
                 </label>
                 <input
@@ -670,12 +649,12 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                   placeholder={focusedField === 'techName' ? '' : 'مثال: مهندس احمدی'}
                   value={formData.technicianName || ''}
                   onChange={(e) => setFormData({ ...formData, technicianName: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   شماره تماس تکنسین
                 </label>
                 <input
@@ -686,7 +665,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                   placeholder={focusedField === 'techPhone' ? '' : '0912...'}
                   value={formData.technicianPhone || ''}
                   onChange={(e) => setFormData({ ...formData, technicianPhone: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg text-left"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl text-left font-mono"
                 />
               </div>
             </div>
@@ -718,7 +697,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   مدت گارانتی قطعه/تعمیر (ماه)
                 </label>
                 <input
@@ -735,25 +714,25 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                         e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)),
                     })
                   }
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl tabular-nums"
                 />
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => {
                   setIsAddIssueModalOpen(false);
                   setEditingIssue(null);
                 }}
-                className="px-4 py-2 text-xs font-medium text-stone-600 hover:text-stone-900 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {editingIssue ? 'ثبت تغییرات' : 'ذخیره گزارش خرابی'}
               </button>
@@ -773,8 +752,8 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
         >
           <form onSubmit={handleScheduleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                عنوان سرویس دوره‌ای <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                عنوان سرویس دوره‌ای <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -784,19 +763,19 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 placeholder={focusedField === 'schedTitle' ? '' : 'مثال: شستشوی فیلتر کولر گازی'}
                 value={scheduleData.title || ''}
                 onChange={(e) => setScheduleData({ ...scheduleData, title: e.target.value })}
-                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   دستگاه مرتبط
                 </label>
                 <select
                   value={scheduleData.assetId || ''}
                   onChange={(e) => setScheduleData({ ...scheduleData, assetId: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
                 >
                   <option value="">تأسیسات عمومی</option>
                   {assets.map((asset) => (
@@ -808,7 +787,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   دوره تکرار (هر چند ماه)
                 </label>
                 <input
@@ -826,7 +805,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                         e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)),
                     })
                   }
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl tabular-nums"
                 />
               </div>
             </div>
@@ -849,7 +828,7 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 دستورالعمل و نکات انجام سرویس
               </label>
               <textarea
@@ -859,21 +838,21 @@ export const MaintenanceModule: React.FC<MaintenanceModuleProps> = ({
                 onFocus={() => setFocusedField('schedInstr')}
                 onBlur={() => setFocusedField(null)}
                 placeholder={focusedField === 'schedInstr' ? '' : 'شرح مراحل کار و نکات ایمنی'}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsAddScheduleModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 ذخیره برنامه دوره‌ای
               </button>

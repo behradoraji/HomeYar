@@ -37,10 +37,10 @@ export class ErrorBoundary extends React.Component<
       return (
         <div
           dir="rtl"
-          className="min-h-screen bg-[var(--hy-bg)] text-[var(--hy-text)] flex items-center justify-center p-6"
+          className="min-h-dvh bg-[var(--hy-bg)] text-[var(--hy-text)] flex items-center justify-center p-6"
         >
-          <div className="hy-card max-w-md w-full border border-rose-200 rounded-2xl p-6 shadow-lg space-y-4 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto border border-rose-200">
+          <div className="hy-card max-w-md w-full rounded-2xl p-6 shadow-lg space-y-4 text-center" style={{ borderColor: 'var(--hy-danger-border)' }}>
+            <div className="w-12 h-12 rounded-2xl hy-badge-danger flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <h2 className="text-base font-bold text-[var(--hy-text)]">

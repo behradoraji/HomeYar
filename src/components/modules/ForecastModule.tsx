@@ -14,6 +14,7 @@ import {
 import { buildComprehensiveNextMonthForecast } from '../../utils/expenseForecast';
 import { formatCurrency, toPersianDigits } from '../../utils/formatters';
 import { CurrencyInput } from '../common/CurrencyInput';
+import { EmptyState } from '../common/EmptyState';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -177,16 +178,14 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 bg-[var(--hy-surface-muted)] p-1 rounded-xl border border-[var(--hy-border)] text-xs font-semibold">
+          <div className="hy-segmented text-xs font-semibold">
             {[2, 3, 6].map((w) => (
               <button
                 key={w}
                 type="button"
                 onClick={() => setSmaWindow(w)}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors tabular-nums ${
-                  smaWindow === w
-                    ? 'hy-btn-primary'
-                    : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+                className={`hy-segmented-btn cursor-pointer tabular-nums ${
+                  smaWindow === w ? 'hy-segmented-btn-active' : ''
                 }`}
               >
                 بازه {toPersianDigits(w)} ماهه
@@ -225,7 +224,7 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
         <div className="hy-card p-4 rounded-2xl space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--hy-text-muted)]">
             <span>مخارج جاری (میانگین SMA)</span>
-            <BarChart3 className="w-4 h-4 text-sky-600" />
+            <BarChart3 className="w-4 h-4 text-[var(--hy-info)]" />
           </div>
           <div className="text-lg font-extrabold text-[var(--hy-text)] tabular-nums">
             {formatCurrency(forecast.sma.nextMonthForecast)}
@@ -238,7 +237,7 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
         <div className="hy-card p-4 rounded-2xl space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--hy-text-muted)]">
             <span>تعهد اقساط ماه آینده</span>
-            <CreditCard className="w-4 h-4 text-indigo-600" />
+            <CreditCard className="w-4 h-4 text-[var(--hy-primary)]" />
           </div>
           <div className="text-lg font-extrabold text-[var(--hy-text)] tabular-nums">
             {formatCurrency(forecast.activeInstallmentsMonthly)}
@@ -256,7 +255,7 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
         <div className="hy-card p-4 rounded-2xl space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--hy-text-muted)]">
             <span>قبوض، تکرارشونده و تعمیرات</span>
-            <Zap className="w-4 h-4 text-amber-600" />
+            <Zap className="w-4 h-4 text-[var(--hy-warning)]" />
           </div>
           <div className="text-lg font-extrabold text-[var(--hy-text)] tabular-nums">
             {formatCurrency(
@@ -293,15 +292,11 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
           </div>
 
           {forecast.sma.series.length === 0 ? (
-            <div className="py-12 px-4 text-center rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-2.5">
-              <BarChart3 className="w-8 h-8 text-[var(--hy-primary)] mx-auto" />
-              <div className="text-xs font-bold text-[var(--hy-text)]">
-                هنوز سابقه هزینه‌ای برای رسم نمودار تاریخی ثبت نشده است
-              </div>
-              <p className="text-[11px] text-[var(--hy-text-muted)] max-w-md mx-auto leading-relaxed">
-                از بخش «شبیه‌ساز برنامه‌ریزی دستی» در کنار این کارت استفاده کنید یا اولین هزینه‌ها را در امور مالی ثبت نمایید تا نمودار خودکار ترسیم شود.
-              </p>
-            </div>
+            <EmptyState
+              icon={<BarChart3 className="w-6 h-6" />}
+              title="هنوز سابقه هزینه‌ای برای رسم نمودار تاریخی ثبت نشده است"
+              description="از بخش «شبیه‌ساز برنامه‌ریزی دستی» در کنار این کارت استفاده کنید یا اولین هزینه‌ها را در امور مالی ثبت نمایید تا نمودار خودکار ترسیم شود."
+            />
           ) : (
             <div className="h-64 w-full" dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
@@ -428,7 +423,7 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
             <div className="space-y-3">
               <div>
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--hy-text)] mb-1">
-                  <ShoppingCart className="w-3.5 h-3.5 text-emerald-600" />
+                  <ShoppingCart className="w-3.5 h-3.5 text-[var(--hy-success)]" />
                   <span>برآورد خرید و خواربار اضافی ماه آینده (تومان)</span>
                 </label>
                 <CurrencyInput
@@ -440,7 +435,7 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
 
               <div>
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--hy-text)] mb-1">
-                  <Car className="w-3.5 h-3.5 text-sky-600" />
+                  <Car className="w-3.5 h-3.5 text-[var(--hy-info)]" />
                   <span>سرویس یا بیمه خودرو پیش‌رو (تومان)</span>
                 </label>
                 <CurrencyInput
@@ -452,7 +447,7 @@ export const ForecastModule: React.FC<ForecastModuleProps> = ({
 
               <div>
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--hy-text)] mb-1">
-                  <Wrench className="w-3.5 h-3.5 text-amber-600" />
+                  <Wrench className="w-3.5 h-3.5 text-[var(--hy-warning)]" />
                   <span>ذخیره اضطراری و سایر مخارج پیش‌بینی‌شده (تومان)</span>
                 </label>
                 <CurrencyInput

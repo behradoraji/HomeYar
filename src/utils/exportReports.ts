@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import {
   AppLanguage,
   Asset,
@@ -49,7 +48,8 @@ const sanitizeFilename = (str: string): string =>
     .replace(/[\\/:*?"<>|]/g, '-')
     .replace(/\s+/g, '_');
 
-export const exportHomeExcelReport = (data: HomeReportDataset): void => {
+export const exportHomeExcelReport = async (data: HomeReportDataset): Promise<void> => {
+  const XLSX = await import('xlsx');
   const { home, language, transactions, budget, utilities, shoppingItems, inventoryItems, tasks, assets } = data;
   const isEn = language === 'en';
   const today = getTodayPersian().str;

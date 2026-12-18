@@ -142,13 +142,13 @@ export const DataWipeVerifyModal: React.FC<DataWipeVerifyModalProps> = ({
       maxWidth="sm"
     >
       <div className="space-y-4">
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-start gap-2.5 leading-relaxed">
-          <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+        <div className="p-3.5 rounded-xl hy-alert-danger text-xs flex items-start gap-2.5 leading-relaxed">
+          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
             <div className="font-bold">
               {isEn ? 'Permanent Data Reset Warning' : 'هشدار حذف کامل تمامی اطلاعات'}
             </div>
-            <p className="mt-1 text-[11px] text-rose-800">
+            <p className="mt-1 text-[11px] opacity-90">
               {isEn
                 ? 'All assets, financial transactions, installments, vehicles, tasks, shopping lists, inventory, bills, and reminders will be permanently erased.'
                 : 'تمام اموال، تراکنش‌ها، اقساط، خودروها، وظایف، لیست خرید، انبارک‌ها، قبوض و یادآورها به‌طور کامل حذف و یک پنل خام ساخته می‌شود.'}
@@ -210,8 +210,8 @@ export const DataWipeVerifyModal: React.FC<DataWipeVerifyModalProps> = ({
             </div>
 
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2 leading-relaxed">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-xl hy-alert-danger text-xs flex items-start gap-2 leading-relaxed">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
             )}
@@ -247,8 +247,8 @@ export const DataWipeVerifyModal: React.FC<DataWipeVerifyModalProps> = ({
         ) : (
           <form onSubmit={handleVerifyAndWipe} className="space-y-4">
             {infoMsg && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-start gap-2 leading-relaxed">
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-xl hy-alert-success text-xs flex items-start gap-2 leading-relaxed">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{infoMsg}</span>
               </div>
             )}
@@ -257,7 +257,7 @@ export const DataWipeVerifyModal: React.FC<DataWipeVerifyModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[var(--hy-text)]">
                   {isEn ? '6-Digit Email Verification Code' : 'کد تایید ۶ رقمی ارسال‌شده'}{' '}
-                  <span className="text-rose-500">*</span>
+                  <span className="text-[var(--hy-danger)]">*</span>
                 </label>
                 <button
                   type="button"
@@ -299,8 +299,8 @@ export const DataWipeVerifyModal: React.FC<DataWipeVerifyModalProps> = ({
             </div>
 
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2 leading-relaxed">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-xl hy-alert-danger text-xs flex items-start gap-2 leading-relaxed">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
             )}

@@ -25,10 +25,6 @@ import {
   AlertTriangle,
   Receipt,
   CheckCircle2,
-  Disc,
-  BatteryCharging,
-  Droplets,
-  Sparkles,
   FileWarning,
   Settings2,
 } from 'lucide-react';
@@ -92,7 +88,7 @@ export const VEHICLE_LOG_GROUPS: Record<
     label: 'سرویس‌های دوره‌ای و نگهداری',
     description: 'روغن موتور، فیلترها، تسمه تایم، ضدیخ، شمع و سرویس‌های کیلومتری',
     icon: Gauge,
-    tone: 'text-sky-700 bg-sky-50 border-sky-200',
+    tone: 'hy-badge-info',
     categories: [
       { id: 'engine_oil', label: 'تعویض روغن موتور و فیلترها' },
       { id: 'gearbox_oil', label: 'روغن گیربکس و هیدرولیک' },
@@ -105,7 +101,7 @@ export const VEHICLE_LOG_GROUPS: Record<
     label: 'تعمیرات فنی و قطعات مصرفی',
     description: 'لنت و دیسک ترمز، لاستیک، باتری، جلوبندی و صافکاری/کارواش',
     icon: Wrench,
-    tone: 'text-amber-700 bg-amber-50 border-amber-200',
+    tone: 'hy-badge-warning',
     categories: [
       { id: 'brake_pads', label: 'لنت، دیسک و سیستم ترمز' },
       { id: 'tires_alignment', label: 'لاستیک، رینگ، بالانس و پنچرگیری' },
@@ -118,7 +114,7 @@ export const VEHICLE_LOG_GROUPS: Record<
     label: 'بیمه، معاینه فنی و مدارک قانونی',
     description: 'بیمه شخص ثالث، بیمه بدنه، معاینه فنی، عوارض و جرایم',
     icon: ShieldCheck,
-    tone: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+    tone: 'hy-badge-success',
     categories: [
       { id: 'third_party_insurance', label: 'تمدید بیمه شخص ثالث' },
       { id: 'body_insurance', label: 'تمدید بیمه بدنه' },
@@ -131,7 +127,7 @@ export const VEHICLE_LOG_GROUPS: Record<
     label: 'سوخت، پارکینگ و هزینه‌های جاری',
     description: 'بنزین، شارژ، پارکینگ و سایر هزینه‌های روزمره خودرو',
     icon: Fuel,
-    tone: 'text-purple-700 bg-purple-50 border-purple-200',
+    tone: 'hy-badge-primary',
     categories: [
       { id: 'fuel', label: 'سوخت‌گیری (بنزین / گاز / شارژ)' },
       { id: 'parking_care', label: 'پارکینگ و نگهداری' },
@@ -520,18 +516,18 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
             <button
               type="button"
               onClick={() => openAddLogModal()}
-              className="hy-btn-soft inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold border border-[var(--hy-primary-soft-border)] cursor-pointer"
+              className="hy-btn-soft inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Wrench className="w-4 h-4" />
+              <Wrench className="w-4 h-4 shrink-0" />
               <span>ثبت سرویس / هزینه خودرو</span>
             </button>
           )}
           <button
             type="button"
             onClick={openAddVehicleModal}
-            className="hy-btn-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shadow-xs"
+            className="hy-btn-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shadow-xs whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>افزودن خودرو جدید</span>
           </button>
         </div>
@@ -576,7 +572,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                       className="p-4 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-2.5"
                     >
                       <div className="flex items-center gap-2">
-                        <div className={`p-2 rounded-lg border ${grp.tone}`}>
+                        <div className={`p-2 rounded-lg ${grp.tone}`}>
                           <Icon className="w-4 h-4" />
                         </div>
                         <div>
@@ -603,14 +599,12 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
         <>
           {/* Vehicle Selector + Sub-navigation Tabs */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5 bg-[var(--hy-surface)] p-1 rounded-xl border border-[var(--hy-border)] text-xs font-semibold">
+            <div className="hy-segmented flex-wrap">
               <button
                 type="button"
                 onClick={() => setSelectedVehicleId('all')}
-                className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                  selectedVehicleId === 'all'
-                    ? 'hy-btn-primary'
-                    : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+                className={`hy-segmented-btn cursor-pointer ${
+                  selectedVehicleId === 'all' ? 'hy-segmented-btn-active' : ''
                 }`}
               >
                 همه خودروها ({toPersianDigits(vehicles.length)})
@@ -620,19 +614,17 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                   key={v.id}
                   type="button"
                   onClick={() => setSelectedVehicleId(v.id)}
-                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors flex items-center gap-1.5 ${
-                    selectedVehicleId === v.id
-                      ? 'hy-btn-primary'
-                      : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+                  className={`hy-segmented-btn cursor-pointer inline-flex items-center gap-1.5 ${
+                    selectedVehicleId === v.id ? 'hy-segmented-btn-active' : ''
                   }`}
                 >
-                  <Car className="w-3.5 h-3.5" />
+                  <Car className="w-3.5 h-3.5 shrink-0" />
                   <span>{v.name}</span>
                 </button>
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5 bg-[var(--hy-surface)] p-1 rounded-xl border border-[var(--hy-border)] text-xs font-semibold">
+            <div className="hy-segmented overflow-x-auto max-w-full">
               {(
                 [
                   { id: 'overview', label: 'مشخصات و وضعیت بیمه‌ها' },
@@ -644,10 +636,8 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveSubTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                    activeSubTab === tab.id
-                      ? 'hy-btn-primary'
-                      : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+                  className={`hy-segmented-btn cursor-pointer shrink-0 ${
+                    activeSubTab === tab.id ? 'hy-segmented-btn-active' : ''
                   }`}
                 >
                   {tab.label}
@@ -658,24 +648,24 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
 
           {/* Alerts Strip if any expiry/mileage is near */}
           {vehicleAlerts.length > 0 && (
-            <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
-                <AlertTriangle className="w-4 h-4 text-amber-700" />
+            <div className="hy-alert-warning p-4 rounded-2xl space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>هشدار سررسید مدارک و سرویس خودرو ({toPersianDigits(vehicleAlerts.length)} مورد)</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 {vehicleAlerts.map((al) => (
                   <div
                     key={al.id}
-                    className="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2 text-xs"
+                    className="p-2.5 rounded-xl bg-[var(--hy-surface)] border border-[var(--hy-warning-border)] flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-bold text-stone-900 truncate">{al.vehicleName}</div>
-                      <div className="text-[11px] text-stone-600 truncate">{al.label}</div>
+                      <div className="font-bold text-[var(--hy-text)] truncate">{al.vehicleName}</div>
+                      <div className="text-[11px] text-[var(--hy-text-muted)] truncate">{al.label}</div>
                     </div>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 tabular-nums ${
-                        al.isUrgent ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 tabular-nums whitespace-nowrap ${
+                        al.isUrgent ? 'hy-badge-danger' : 'hy-badge-warning'
                       }`}
                     >
                       {al.kmLeft !== undefined
@@ -759,7 +749,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => openEditVehicleModal(v)}
-                            className="p-2 rounded-lg text-[var(--hy-text-muted)] hover:bg-[var(--hy-surface-muted)] cursor-pointer"
+                            className="hy-icon-btn p-2 rounded-lg text-[var(--hy-text-muted)] border border-transparent cursor-pointer"
                             title="ویرایش مشخصات خودرو"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -767,7 +757,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => setDeletingVehicleId(v.id)}
-                            className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            className="p-2 rounded-lg text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] transition-colors cursor-pointer"
                             title="حذف خودرو"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -807,7 +797,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                     <div className="divide-y divide-[var(--hy-border)] text-xs border border-[var(--hy-border)] rounded-xl overflow-hidden">
                       <div className="px-3 py-2 flex items-center justify-between bg-[var(--hy-surface)]">
                         <span className="text-[var(--hy-text-muted)] flex items-center gap-1.5">
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                          <ShieldCheck className="w-3.5 h-3.5 text-[var(--hy-success)]" />
                           بیمه شخص ثالث
                         </span>
                         <span className="font-semibold text-[var(--hy-text)] tabular-nums">
@@ -818,7 +808,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                       </div>
                       <div className="px-3 py-2 flex items-center justify-between bg-[var(--hy-surface)]">
                         <span className="text-[var(--hy-text-muted)] flex items-center gap-1.5">
-                          <FileWarning className="w-3.5 h-3.5 text-sky-600" />
+                          <FileWarning className="w-3.5 h-3.5 text-[var(--hy-info)]" />
                           بیمه بدنه
                         </span>
                         <span className="font-semibold text-[var(--hy-text)] tabular-nums">
@@ -829,7 +819,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                       </div>
                       <div className="px-3 py-2 flex items-center justify-between bg-[var(--hy-surface)]">
                         <span className="text-[var(--hy-text-muted)] flex items-center gap-1.5">
-                          <FileCheck2 className="w-3.5 h-3.5 text-amber-600" />
+                          <FileCheck2 className="w-3.5 h-3.5 text-[var(--hy-warning)]" />
                           معاینه فنی
                         </span>
                         <span className="font-semibold text-[var(--hy-text)] tabular-nums">
@@ -873,7 +863,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                     <div key={grpKey} className="hy-card p-5 rounded-2xl space-y-4">
                       <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--hy-border)]">
                         <div className="flex items-center gap-2.5">
-                          <div className={`p-2.5 rounded-xl border ${grp.tone}`}>
+                          <div className={`p-2.5 rounded-xl ${grp.tone}`}>
                             <Icon className="w-4 h-4" />
                           </div>
                           <div>
@@ -943,14 +933,12 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
           {/* TAB 3: Vehicle Service & Cost History */}
           {activeSubTab === 'history' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-1.5 bg-[var(--hy-surface)] p-1 rounded-xl border border-[var(--hy-border)] text-xs font-semibold">
+              <div className="hy-segmented flex-wrap">
                 <button
                   type="button"
                   onClick={() => setActiveGroupFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                    activeGroupFilter === 'all'
-                      ? 'hy-btn-primary'
-                      : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+                  className={`hy-segmented-btn cursor-pointer ${
+                    activeGroupFilter === 'all' ? 'hy-segmented-btn-active' : ''
                   }`}
                 >
                   همه دسته‌ها
@@ -961,10 +949,8 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                       key={key}
                       type="button"
                       onClick={() => setActiveGroupFilter(key)}
-                      className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                        activeGroupFilter === key
-                          ? 'hy-btn-primary'
-                          : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+                      className={`hy-segmented-btn cursor-pointer ${
+                        activeGroupFilter === key ? 'hy-segmented-btn-active' : ''
                       }`}
                     >
                       {grp.label}
@@ -1004,7 +990,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                         className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="flex items-start gap-3 min-w-0">
-                          <div className={`p-2 rounded-xl border shrink-0 ${grpMeta.tone}`}>
+                          <div className={`p-2 rounded-xl shrink-0 ${grpMeta.tone}`}>
                             <GrpIcon className="w-4 h-4" />
                           </div>
                           <div className="min-w-0 space-y-0.5">
@@ -1037,7 +1023,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                               {formatCurrency(log.cost)}
                             </div>
                             {log.recordAsExpense && (
-                              <div className="text-[10px] text-emerald-700 flex items-center gap-1 justify-end">
+                              <div className="text-[10px] text-[var(--hy-success-text)] flex items-center gap-1 justify-end">
                                 <CheckCircle2 className="w-3 h-3" />
                                 <span>ثبت در امور مالی</span>
                               </div>
@@ -1047,7 +1033,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                             <button
                               type="button"
                               onClick={() => setDeletingLogId(log.id)}
-                              className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              className="p-2 rounded-lg text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] transition-colors cursor-pointer"
                               title="حذف سابقه"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1080,7 +1066,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
-                  نام یا عنوان خودرو <span className="text-rose-500">*</span>
+                  نام یا عنوان خودرو <span className="text-[var(--hy-danger)]">*</span>
                 </label>
                 <input
                   type="text"
@@ -1329,11 +1315,11 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
           <form onSubmit={handleSaveLog} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">خودرو</label>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">خودرو</label>
                 <select
                   value={logForm.vehicleId}
                   onChange={(e) => setLogForm({ ...logForm, vehicleId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
                   required
                 >
                   {vehicles.map((v) => (
@@ -1345,7 +1331,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   گروه اصلی خودرو
                 </label>
                 <select
@@ -1360,7 +1346,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                       title: logForm.title || getVehicleLogCategoryLabel(firstCat),
                     });
                   }}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
                 >
                   {(Object.entries(VEHICLE_LOG_GROUPS) as Array<[VehicleLogMainGroup, typeof VEHICLE_LOG_GROUPS.periodic_service]>).map(
                     ([k, g]) => (
@@ -1374,7 +1360,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 دسته‌بندی تخصصی
               </label>
               <select
@@ -1387,7 +1373,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                     title: getVehicleLogCategoryLabel(nextCat),
                   });
                 }}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl cursor-pointer"
               >
                 {VEHICLE_LOG_GROUPS[logForm.mainGroup].categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
@@ -1398,8 +1384,8 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                شرح دقیق سرویس یا هزینه <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                شرح دقیق سرویس یا هزینه <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -1407,7 +1393,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                 placeholder="مثال: تعویض روغن بهران ۵W30 + فیلتر هوا و روغن"
                 value={logForm.title}
                 onChange={(e) => setLogForm({ ...logForm, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
@@ -1418,7 +1404,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                 onChange={(val) => setLogForm({ ...logForm, date: val })}
               />
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   مبلغ هزینه (تومان)
                 </label>
                 <CurrencyInput
@@ -1474,7 +1460,7 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 نام تعمیرگاه / مرکز خدمات / بیمه (اختیاری)
               </label>
               <input
@@ -1484,33 +1470,33 @@ export const VehiclesModule: React.FC<VehiclesModuleProps> = ({
                 onChange={(e) =>
                   setLogForm({ ...logForm, serviceCenterName: e.target.value })
                 }
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-stone-700 cursor-pointer select-none bg-stone-50 p-3 rounded-xl border border-stone-200">
+            <label className="flex items-center gap-2 text-xs text-[var(--hy-text)] cursor-pointer select-none bg-[var(--hy-surface-muted)] p-3 rounded-xl border border-[var(--hy-border)]">
               <input
                 type="checkbox"
                 checked={logForm.recordAsExpense}
                 onChange={(e) =>
                   setLogForm({ ...logForm, recordAsExpense: e.target.checked })
                 }
-                className="rounded border-stone-300"
+                className="w-4 h-4 accent-[var(--hy-primary)] cursor-pointer"
               />
               <span>مبلغ این سرویس/بیمه به‌صورت خودکار در لیست هزینه‌های امور مالی ثبت شود</span>
             </label>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsLogModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 ثبت در پرونده خودرو
               </button>

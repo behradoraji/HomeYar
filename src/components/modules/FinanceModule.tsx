@@ -14,7 +14,6 @@ import {
 import { formatCurrency, toPersianDigits } from '../../utils/formatters';
 import { computeMonthlyInstallmentSummary } from '../../utils/expenseForecast';
 import {
-  Receipt,
   Plus,
   TrendingDown,
   TrendingUp,
@@ -535,17 +534,6 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
     categoryTotals[t.category] = (categoryTotals[t.category] || 0) + t.amount;
   });
 
-  const CHART_COLORS = [
-    '#dc2626', // red-600
-    '#b45309', // amber-700
-    '#2563eb', // blue-600
-    '#059669', // emerald-600
-    '#7c3aed', // violet-600
-    '#ea580c', // orange-600
-    '#0d9488', // teal-600
-    '#64748b', // slate-500
-  ];
-
   const pieChartData = Object.entries(CATEGORY_LABELS)
     .map(([key, label]) => ({
       key,
@@ -724,11 +712,11 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => exportHomeExcelReport(buildExportPayload())}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors cursor-pointer"
+            onClick={() => void exportHomeExcelReport(buildExportPayload())}
+            className="hy-btn-success flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="دانلود فایل اکسل گزارش مالی و خانه"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
             <span>خروجی اکسل</span>
           </button>
 
@@ -736,10 +724,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
             <button
               type="button"
               onClick={() => setIsRecurringModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--hy-text)] bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] border border-[var(--hy-border)] rounded-xl transition-colors cursor-pointer"
+              className="hy-btn-neutral flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="ثبت و مدیریت هزینه‌های تکرارشونده ماهانه"
             >
-              <Repeat className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
+              <Repeat className="w-3.5 h-3.5 text-[var(--hy-primary)] shrink-0" />
               <span>هزینه‌های تکرارشونده ({toPersianDigits(expenseTemplates.length)})</span>
             </button>
           )}
@@ -747,10 +735,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           <button
             type="button"
             onClick={() => setIsBankCardManagerOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--hy-text)] bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] border border-[var(--hy-border)] rounded-xl transition-colors cursor-pointer"
+            className="hy-btn-neutral flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="مشاهده و مدیریت کارت‌ها و حساب‌های بانکی خانه"
           >
-            <Wallet className="w-3.5 h-3.5 text-[var(--hy-text-muted)]" />
+            <Wallet className="w-3.5 h-3.5 text-[var(--hy-text-muted)] shrink-0" />
             <span>کارت‌ها ({toPersianDigits(bankCards.length)})</span>
           </button>
 
@@ -758,9 +746,9 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
             <button
               type="button"
               onClick={handleOpenBudgetModal}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--hy-text)] bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] border border-[var(--hy-border)] rounded-xl transition-colors cursor-pointer"
+              className="hy-btn-neutral flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Sliders className="w-3.5 h-3.5" />
+              <Sliders className="w-3.5 h-3.5 shrink-0" />
               <span>تنظیم بودجه</span>
             </button>
           )}
@@ -768,9 +756,9 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           <button
             type="button"
             onClick={handleOpenAdd}
-            className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer shadow-xs"
+            className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer shadow-xs whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>ثبت هزینه یا واریز جدید</span>
           </button>
         </div>
@@ -779,15 +767,17 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
       {/* KPI Cards: Total Expenses & Installments, Budget Balance, Incomes */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Expenses + Active Monthly Installments */}
-        <div className="p-4 rounded-xl bg-red-50/75 border border-red-200 shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-xs text-red-700 font-semibold">
+        <div className="hy-card p-4 rounded-xl space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-[var(--hy-text-muted)] font-semibold">
             <span>مجموع مخارج و تعهدات ماهانه</span>
-            <TrendingDown className="w-4 h-4 text-red-600" />
+            <span className="w-7 h-7 rounded-lg bg-[var(--hy-danger-soft)] text-[var(--hy-danger)] flex items-center justify-center shrink-0">
+              <TrendingDown className="w-4 h-4" />
+            </span>
           </div>
-          <div className="text-xl font-black text-red-700 tabular-nums">
+          <div className="text-xl font-black text-[var(--hy-danger-text)] tabular-nums">
             - {formatCurrency(totalExpensesWithCommitments)}
           </div>
-          <div className="text-[11px] text-red-700/85 tabular-nums">
+          <div className="text-[11px] text-[var(--hy-text-muted)] tabular-nums">
             {installmentSummary.totalMonthlyCommitment > 0
               ? `شامل ${formatCurrency(installmentSummary.totalMonthlyCommitment)} تعهد اقساط ماهانه`
               : 'شامل خوراک، قبوض، شارژ، اقلام و تعمیرات'}
@@ -810,7 +800,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               className="h-full rounded-full transition-all"
               style={{
                 width: `${spentPercent}%`,
-                backgroundColor: spentPercent > 90 ? '#dc2626' : 'var(--hy-primary)',
+                backgroundColor: spentPercent > 90 ? 'var(--hy-danger)' : 'var(--hy-primary)',
               }}
             />
           </div>
@@ -820,15 +810,17 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
         </div>
 
         {/* Incomes & Contributions */}
-        <div className="p-4 rounded-xl bg-emerald-50/75 border border-emerald-200 shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-xs text-emerald-800 font-semibold">
+        <div className="hy-card p-4 rounded-xl space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-[var(--hy-text-muted)] font-semibold">
             <span>واریزی و تنخواه مشترک</span>
-            <TrendingUp className="w-4 h-4 text-emerald-600" />
+            <span className="w-7 h-7 rounded-lg bg-[var(--hy-success-soft)] text-[var(--hy-success)] flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4" />
+            </span>
           </div>
-          <div className="text-xl font-black text-emerald-700 tabular-nums">
+          <div className="text-xl font-black text-[var(--hy-success-text)] tabular-nums">
             + {formatCurrency(totalIncomes)}
           </div>
-          <div className="text-[11px] text-emerald-700/85 tabular-nums">
+          <div className="text-[11px] text-[var(--hy-text-muted)] tabular-nums">
             مانده تنخواه: {formatCurrency(totalIncomes - totalExpenses)}
           </div>
         </div>
@@ -840,18 +832,18 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
         <div className="hy-card p-4 rounded-2xl space-y-3">
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--hy-border)]">
             <div className="flex items-center gap-2 min-w-0">
-              <BarChart3 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <BarChart3 className="w-4 h-4 text-[var(--hy-success)] shrink-0" />
               <h3 className="font-bold text-[var(--hy-text)] text-xs sm:text-sm truncate">
                 درآمدها در برابر مخارج (ماه‌به‌ماه)
               </h3>
             </div>
             <div className="flex items-center gap-2.5 text-[10px] font-semibold shrink-0">
-              <span className="flex items-center gap-1 text-emerald-700">
-                <span className="w-2 h-2 rounded-xs bg-emerald-600 inline-block" />
+              <span className="flex items-center gap-1 text-[var(--hy-success-text)]">
+                <span className="w-2 h-2 rounded-xs bg-[var(--hy-success)] inline-block" />
                 درآمد
               </span>
-              <span className="flex items-center gap-1 text-rose-700">
-                <span className="w-2 h-2 rounded-xs bg-rose-600 inline-block" />
+              <span className="flex items-center gap-1 text-[var(--hy-danger-text)]">
+                <span className="w-2 h-2 rounded-xs bg-[var(--hy-danger)] inline-block" />
                 هزینه
               </span>
             </div>
@@ -1011,7 +1003,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                           <span className="text-[10px] text-[var(--hy-text-subtle)]">
                             {toPersianDigits(pct)}٪
                           </span>
-                          <span className="font-bold text-rose-600 text-[11px]">
+                          <span className="font-bold text-[var(--hy-danger-text)] text-[11px]">
                             {formatCurrency(item.value)}
                           </span>
                         </div>
@@ -1028,7 +1020,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                               className={`w-4 h-4 rounded-full cursor-pointer border transition-transform hover:scale-110 ${
                                 item.color === swatch.hex
                                   ? 'border-[var(--hy-text)] scale-110'
-                                  : 'border-white'
+                                  : 'border-[var(--hy-surface)]'
                               }`}
                               style={{ backgroundColor: swatch.hex }}
                             />
@@ -1098,8 +1090,8 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                   allocatedBudget <= 0
                     ? 'bg-[var(--hy-surface-muted)] border-[var(--hy-border)]'
                     : forecastDiffFromBudget > 0
-                      ? 'bg-rose-50/70 border-rose-200'
-                      : 'bg-emerald-50/70 border-emerald-200'
+                      ? 'hy-alert-danger'
+                      : 'hy-alert-success'
                 }`}
               >
                 <div
@@ -1107,8 +1099,8 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                     allocatedBudget <= 0
                       ? 'text-[var(--hy-text-muted)]'
                       : forecastDiffFromBudget > 0
-                        ? 'text-rose-800'
-                        : 'text-emerald-800'
+                        ? 'text-[var(--hy-danger-text)]'
+                        : 'text-[var(--hy-success-text)]'
                   }`}
                 >
                   نسبت به بودجه مصوب
@@ -1118,8 +1110,8 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                     allocatedBudget <= 0
                       ? 'text-[var(--hy-text-subtle)]'
                       : forecastDiffFromBudget > 0
-                        ? 'text-rose-700'
-                        : 'text-emerald-700'
+                        ? 'text-[var(--hy-danger-text)]'
+                        : 'text-[var(--hy-success-text)]'
                   }`}
                 >
                   {allocatedBudget <= 0
@@ -1209,10 +1201,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         <span
                           className={`inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
                             item.trend === 'up'
-                              ? 'bg-rose-50 text-rose-700'
+                              ? 'hy-badge-danger'
                               : item.trend === 'down'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-[var(--hy-surface)] text-[var(--hy-text-muted)]'
+                                ? 'hy-badge-success'
+                                : 'hy-badge-neutral'
                           }`}
                         >
                           {item.trend === 'up' && <ArrowUp className="w-2.5 h-2.5" />}
@@ -1288,8 +1280,8 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
       {/* Transactions Table */}
       <div className="hy-card rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-xs">
-            <thead className="bg-[var(--hy-surface-muted)] border-b border-[var(--hy-border)] text-[var(--hy-text-muted)] font-semibold">
+          <table className="hy-table w-full text-right text-xs">
+            <thead>
               <tr>
                 <th className="py-3 px-4">شرح تراکنش</th>
                 <th className="py-3 px-4">دسته‌بندی</th>
@@ -1300,10 +1292,10 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                 <th className="py-3 px-4 text-center">عملیات</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--hy-border)]">
+            <tbody>
               {filteredTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-stone-400">
+                  <td colSpan={7} className="py-8 text-center text-[var(--hy-text-subtle)]">
                     هیچ تراکنشی یافت نشد.
                   </td>
                 </tr>
@@ -1313,19 +1305,17 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                   return (
                     <tr
                       key={trx.id}
-                      className={`transition-colors ${
-                        isExpense ? 'hover:bg-red-50/20' : 'hover:bg-emerald-50/20'
-                      }`}
+                      className="hy-hover-row transition-colors"
                     >
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-stone-900">{trx.title}</div>
+                        <div className="font-semibold text-[var(--hy-text)]">{trx.title}</div>
                         {trx.notes && (
-                          <div className="text-[11px] text-stone-400 truncate max-w-xs">
+                          <div className="text-[11px] text-[var(--hy-text-subtle)] truncate max-w-xs">
                             {trx.notes}
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-stone-600">
+                      <td className="py-3 px-4 text-[var(--hy-text-muted)]">
                         <span className="inline-flex items-center gap-1.5">
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
@@ -1339,32 +1329,32 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                           <span>{CATEGORY_LABELS[trx.category] || trx.category}</span>
                         </span>
                       </td>
-                      <td className="py-3 px-4 font-bold tabular-nums">
+                      <td className="py-3 px-4 font-bold tabular-nums whitespace-nowrap">
                         <span
                           className={
                             isExpense
-                              ? 'text-red-600 font-bold'
-                              : 'text-emerald-700 font-bold'
+                              ? 'text-[var(--hy-danger-text)] font-bold'
+                              : 'text-[var(--hy-success-text)] font-bold'
                           }
                         >
                           {isExpense ? '- ' : '+ '}
                           {formatCurrency(trx.amount)}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-stone-600 font-mono text-[11px]">
+                      <td className="py-3 px-4 text-[var(--hy-text-muted)] font-mono text-[11px]">
                         {trx.bankCardTitle ? (
                           <span className="flex items-center gap-1 font-sans">
-                            <CreditCard className="w-3 h-3 text-stone-400" />
+                            <CreditCard className="w-3 h-3 text-[var(--hy-text-subtle)]" />
                             {toPersianDigits(trx.bankCardTitle)}
                           </span>
                         ) : (
                           'نقدی / سایر'
                         )}
                       </td>
-                      <td className="py-3 px-4 text-stone-700">
+                      <td className="py-3 px-4 text-[var(--hy-text)]">
                         {trx.paidByMemberName || 'صندوق مشترک'}
                       </td>
-                      <td className="py-3 px-4 text-stone-500 tabular-nums">
+                      <td className="py-3 px-4 text-[var(--hy-text-muted)] tabular-nums whitespace-nowrap">
                         {toPersianDigits(trx.date)}
                       </td>
                       <td className="py-3 px-4 text-center">
@@ -1374,7 +1364,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleOpenEditTransaction(trx)}
-                                className="p-1 text-stone-400 hover:text-amber-800 rounded-md transition-colors cursor-pointer"
+                                className="hy-icon-btn p-1 text-[var(--hy-text-muted)] rounded-md transition-colors cursor-pointer"
                                 title="اصلاح هزینه / تراکنش"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
@@ -1383,14 +1373,14 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                             <button
                               type="button"
                               onClick={() => setTrxToDelete(trx)}
-                              className="p-1 text-stone-400 hover:text-rose-600 rounded-md transition-colors cursor-pointer"
+                              className="p-1 text-[var(--hy-text-muted)] hover:text-[var(--hy-danger)] rounded-md transition-colors cursor-pointer"
                               title="حذف تراکنش"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-stone-400">—</span>
+                          <span className="text-[11px] text-[var(--hy-text-subtle)]">—</span>
                         )}
                       </td>
                     </tr>
@@ -1422,7 +1412,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           <form onSubmit={handleSaveTransaction} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   نوع تراکنش
                 </label>
                 <select
@@ -1470,7 +1460,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
-                عنوان هزینه یا بابت <span className="text-rose-500">*</span>
+                عنوان هزینه یا بابت <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -1557,12 +1547,12 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
             </div>
 
             {pendingOverdraft && (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 space-y-2.5 text-xs">
-                <div className="flex items-start gap-2 text-rose-900 font-bold">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="hy-alert-danger p-3.5 rounded-xl space-y-2.5 text-xs">
+                <div className="flex items-start gap-2 font-bold">
+                  <AlertTriangle className="w-4 h-4 text-[var(--hy-danger)] shrink-0 mt-0.5" />
                   <span>هشدار: مبلغ هزینه از مانده تنخواه بیشتر است!</span>
                 </div>
-                <p className="text-rose-800 leading-relaxed">
+                <p className="leading-relaxed">
                   مانده قابل برداشت فعلی تنخواه{' '}
                   <strong className="tabular-nums">{formatCurrency(pendingOverdraft.currentBalance)}</strong>{' '}
                   است، اما مبلغ واردشده{' '}
@@ -1729,7 +1719,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               {cardForm.ownerSelection === '__other__' && (
                 <div>
                   <label className="block text-[11px] text-[var(--hy-text-muted)] font-medium mb-1">
-                    نام شخص دیگر و توضیحات حساب <span className="text-rose-500">*</span>
+                    نام شخص دیگر و توضیحات حساب <span className="text-[var(--hy-danger)]">*</span>
                   </label>
                   <input
                     type="text"
@@ -1791,7 +1781,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                           deleteBankName(customBank);
                           setBankNames(getBankNames());
                         }}
-                        className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                        className="text-[var(--hy-danger)] hover:opacity-80 cursor-pointer"
                         title="حذف نام بانک"
                       >
                         ×
@@ -1849,7 +1839,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteCard(card.id)}
-                          className="p-1.5 text-rose-500 hover:text-rose-700 rounded-md cursor-pointer"
+                          className="p-1.5 text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-md cursor-pointer"
                           title="حذف کارت"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1895,7 +1885,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                 }}
               />
               {budgetError && (
-                <p className="text-[11px] text-rose-600 mt-1.5 font-medium">{budgetError}</p>
+                <p className="text-[11px] text-[var(--hy-danger-text)] mt-1.5 font-medium">{budgetError}</p>
               )}
             </div>
 
@@ -2066,8 +2056,8 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                           }
                           className={`px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${
                             tpl.isActive
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] border border-[var(--hy-border)]'
+                              ? 'hy-badge-success'
+                              : 'hy-badge-neutral'
                           }`}
                         >
                           <Power className="w-3 h-3" />
@@ -2078,7 +2068,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         <button
                           type="button"
                           onClick={() => onDeleteRecurringTemplate(tpl.id)}
-                          className="p-1 text-[var(--hy-text-subtle)] hover:text-rose-600 rounded cursor-pointer"
+                          className="p-1 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] rounded cursor-pointer"
                           title="حذف الگو"
                         >
                           <Trash2 className="w-3.5 h-3.5" />

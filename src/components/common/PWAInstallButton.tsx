@@ -60,7 +60,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={handleInstall}
-        className="hy-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+        className="hy-btn-primary flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-xl cursor-pointer shadow-xs whitespace-nowrap shrink-0"
         title="نصب اپلیکیشن خانه‌یار برای دسترسی آفلاین"
       >
         <Download className="w-3.5 h-3.5" />
@@ -75,9 +75,14 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors cursor-pointer"
+          className="hy-hover-item flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xl border cursor-pointer whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: 'var(--hy-surface)',
+            borderColor: 'var(--hy-border)',
+            color: 'var(--hy-text)',
+          }}
         >
-          <Smartphone className="w-3.5 h-3.5 text-amber-800" />
+          <Smartphone className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
           <span className="hidden sm:inline">نصب در آیفون</span>
         </button>
 
@@ -89,15 +94,15 @@ export const PWAInstallButton: React.FC = () => {
             description="دسترسی سریع از صفحه اصلی و کارکرد آفلاین در مرورگر Safari"
             maxWidth="sm"
           >
-            <div className="space-y-3 text-xs text-stone-700 leading-relaxed">
-              <p>۱. در نوار ابزار پایین مرورگر Safari دکمه <strong>اشتراک‌گذاری (Share)</strong> را لمس کنید.</p>
-              <p>۲. به پایین اسکرول کرده و گزینه <strong>Add to Home Screen</strong> را انتخاب نمایید.</p>
-              <p>۳. دکمه <strong>Add</strong> را بزنید تا خانه‌یار روی گوشی شما نصب شود.</p>
+            <div className="space-y-3 text-xs leading-relaxed" style={{ color: 'var(--hy-text-muted)' }}>
+              <p>۱. در نوار ابزار پایین مرورگر Safari دکمه <strong style={{ color: 'var(--hy-text)' }}>اشتراک‌گذاری (Share)</strong> را لمس کنید.</p>
+              <p>۲. به پایین اسکرول کرده و گزینه <strong style={{ color: 'var(--hy-text)' }}>Add to Home Screen</strong> را انتخاب نمایید.</p>
+              <p>۳. دکمه <strong style={{ color: 'var(--hy-text)' }}>Add</strong> را بزنید تا خانه‌یار روی گوشی شما نصب شود.</p>
               <div className="flex justify-end pt-2">
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                  className="hy-btn-primary px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
                 >
                   متوجه شدم
                 </button>

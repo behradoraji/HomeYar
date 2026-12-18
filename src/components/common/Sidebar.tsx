@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   LayoutDashboard,
   Tv2,
@@ -17,6 +17,8 @@ import {
   TrendingUp,
   Car,
   ShoppingCart,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { NavigationModule, AppLanguage } from '../../types';
 import { toPersianDigits } from '../../utils/formatters';
@@ -51,7 +53,7 @@ interface NavGroup {
   items: NavItem[];
 }
 
-const BRAND_LOGO_URL = homeyarLogo;
+const SIDEBAR_COLLAPSE_KEY = 'homeyar_sidebar_collapsed';
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeModule,
@@ -64,6 +66,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pendingRepairsCount,
   language = 'fa',
 }) => {
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSE_KEY, String(isCollapsed));
+    } catch {
+      // Ignore storage error
+    }
+  }, [isCollapsed]);
+
   const labels = SIDEBAR_SHORT_TITLES_BY_LANG[language];
   const t = UI_TEXT[language];
   const isLtr = language === 'en';
@@ -120,16 +138,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
     {
-      titleFa: 'اعضای خانواده و دسترسی‌ها',
-      titleEn: 'Family & Access',
+      titleFa: 'اعضای خانواده و دستیار',
+      titleEn: 'Family & Assistant',
       items: [
         { id: 'family', label: labels.family, icon: Users },
-      ],
-    },
-    {
-      titleFa: 'هوشمندسازی و تنظیمات',
-      titleEn: 'Assistant & Settings',
-      items: [
         { id: 'assistant', label: labels.assistant, icon: Sparkles },
         { id: 'settings', label: labels.settings, icon: Settings },
       ],
@@ -141,6 +153,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile();
   };
 
+  const CollapseChevron = isLtr
+    ? isCollapsed
+      ? ChevronRight
+      : ChevronLeft
+    : isCollapsed
+      ? ChevronLeft
+      : ChevronRight;
+
   return (
     <>
       {isOpenMobile && (
@@ -151,7 +171,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`hy-sidebar fixed inset-y-0 ${isLtr ? 'left-0 border-r' : 'right-0 border-l'} z-50 w-68 flex flex-col justify-between transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`hy-sidebar fixed inset-y-0 ${
+          isLtr ? 'left-0 border-r' : 'right-0 border-l'
+        } z-50 ${isCollapsed ? 'w-64 lg:w-[76px]' : 'w-64'} flex flex-col justify-between transition-[width,transform] duration-200 lg:static lg:translate-x-0 shrink-0 ${
           isOpenMobile
             ? 'translate-x-0'
             : isLtr
@@ -159,40 +181,55 @@ export const Sidebar: React.FC<SidebarProps> = ({
               : 'translate-x-full'
         }`}
       >
-        {/* Top: Brand Logo & Title */}
+        {/* Top: Brand Logo & Collapse Toggle */}
         <div
-          className="px-5 py-4 border-b flex items-center justify-between gap-2"
+          className={`px-3.5 py-3.5 border-b flex items-center ${
+            isCollapsed ? 'lg:justify-center' : 'justify-between'
+          } gap-2`}
           style={{ borderColor: 'var(--hy-border)' }}
         >
           <button
             type="button"
             onClick={() => handleItemClick('dashboard')}
-            className="flex items-center gap-3 min-w-0 text-start cursor-pointer group"
+            title={t.appName}
+            className="flex items-center gap-2.5 min-w-0 text-start cursor-pointer group"
           >
             <img
-              src={BRAND_LOGO_URL}
+              src={homeyarLogo}
               alt={t.appName}
-              className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0 ring-1 ring-black/5 transition-transform duration-200 group-hover:scale-105"
+              className="w-9 h-9 rounded-xl object-cover shrink-0 border transition-transform duration-200 group-hover:scale-105"
+              style={{ borderColor: 'var(--hy-border)' }}
             />
-            <div className="min-w-0">
-              <div className="font-extrabold tracking-tight text-base flex items-center gap-1.5" style={{ color: 'var(--hy-text)' }}>
-                <span className="truncate">{t.appName}</span>
-                <span
-                  className="text-[11px] font-bold px-1.5 py-0.5 rounded-md"
-                  style={{ backgroundColor: 'var(--hy-primary-soft)', color: 'var(--hy-primary)' }}
-                >
-                  HomeYar
-                </span>
+            <div className={`min-w-0 ${isCollapsed ? 'lg:hidden' : ''}`}>
+              <div
+                className="font-extrabold tracking-tight text-sm truncate"
+                style={{ color: 'var(--hy-text)' }}
+              >
+                {t.appName}
               </div>
-              <div className="text-[11px] font-medium truncate mt-0.5" style={{ color: 'var(--hy-text-muted)' }}>
+              <div
+                className="text-[11px] font-medium truncate mt-0.5"
+                style={{ color: 'var(--hy-text-subtle)' }}
+              >
                 {t.appTagline}
               </div>
             </div>
           </button>
 
           <button
+            type="button"
+            onClick={() => setIsCollapsed((c) => !c)}
+            title={isLtr ? (isCollapsed ? 'Expand sidebar' : 'Collapse sidebar') : isCollapsed ? 'باز کردن منو' : 'جمع کردن منو'}
+            aria-label={isLtr ? 'Toggle sidebar width' : 'تغییر عرض منو'}
+            className="hidden lg:inline-flex hy-icon-btn p-1.5 rounded-lg border border-transparent cursor-pointer shrink-0"
+            style={{ color: 'var(--hy-text-muted)' }}
+          >
+            <CollapseChevron className="w-4 h-4" />
+          </button>
+
+          <button
             onClick={onCloseMobile}
-            className="lg:hidden p-1.5 rounded-lg cursor-pointer transition-colors"
+            className="lg:hidden hy-icon-btn p-1.5 rounded-lg cursor-pointer"
             style={{ color: 'var(--hy-text-muted)' }}
             aria-label="Close"
           >
@@ -200,38 +237,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Middle: Grouped Navigation items */}
-        <nav className="p-3.5 space-y-3.5 overflow-y-auto grow">
+        {/* Middle: Clean Editorial Navigation */}
+        <nav className="p-2.5 space-y-3.5 overflow-y-auto grow">
           {navGroups.map((group, idx) => (
             <div
               key={group.titleEn}
-              className={`space-y-1 ${idx > 0 ? 'pt-3 border-t' : ''}`}
+              className={`space-y-0.5 ${idx > 0 ? 'pt-3 border-t' : ''}`}
               style={idx > 0 ? { borderColor: 'var(--hy-border)' } : undefined}
             >
-              <div className="px-2.5 pb-1.5 flex items-center gap-2">
-                <span
-                  className="w-1.5 h-3.5 rounded-full shrink-0"
-                  style={{
-                    backgroundColor:
-                      idx % 3 === 0
-                        ? 'var(--hy-primary)'
-                        : idx % 3 === 1
-                          ? 'var(--hy-secondary)'
-                          : 'var(--hy-accent, var(--hy-secondary))',
-                  }}
-                  aria-hidden="true"
-                />
-                <span
-                  className="text-[11px] font-extrabold tracking-tight shrink-0"
-                  style={{ color: 'var(--hy-text)' }}
-                >
-                  {isLtr ? group.titleEn : group.titleFa}
-                </span>
-                <span
-                  className="h-px flex-1 opacity-60"
-                  style={{ backgroundColor: 'var(--hy-border-strong)' }}
-                  aria-hidden="true"
-                />
+              <div
+                className={`px-3 pb-1 text-[11px] font-semibold tracking-tight ${
+                  isCollapsed ? 'lg:hidden' : ''
+                }`}
+                style={{ color: 'var(--hy-text-subtle)' }}
+              >
+                {isLtr ? group.titleEn : group.titleFa}
               </div>
               {group.items.map((item) => {
                 const Icon = item.icon;
@@ -241,8 +261,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     key={item.id}
                     type="button"
+                    title={item.label}
                     onClick={() => handleItemClick(item.id)}
-                    className="relative w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className={`group relative w-full flex items-center ${
+                      isCollapsed ? 'lg:justify-center lg:px-2' : 'justify-between px-3'
+                    } py-2.5 lg:py-2 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap ${
+                      isActive ? '' : 'hy-nav-btn'
+                    }`}
                     style={{
                       color: isActive ? 'var(--hy-primary-contrast)' : 'var(--hy-text-muted)',
                     }}
@@ -250,35 +275,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {isActive && (
                       <motion.span
                         layoutId="sidebarActivePill"
-                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute inset-0 rounded-xl shadow-xs"
-                        style={{ backgroundColor: 'var(--hy-primary)' }}
+                        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 rounded-xl"
+                        style={{
+                          backgroundColor: 'var(--hy-primary)',
+                          boxShadow: '0 8px 18px -10px var(--hy-primary)',
+                        }}
                       />
                     )}
                     <div className="relative z-10 flex items-center gap-2.5 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className={`truncate ${isActive ? 'font-bold' : 'font-medium'}`}>
+                      <Icon className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                      <span
+                        className={`truncate ${isActive ? 'font-bold' : 'font-medium'} ${
+                          isCollapsed ? 'lg:hidden' : ''
+                        }`}
+                      >
                         {item.label}
                       </span>
                     </div>
                     {item.badge !== undefined && (
                       <span
-                        className="relative z-10 px-1.5 py-0.5 text-[10px] font-bold rounded-full tabular-nums shrink-0"
+                        className={`relative z-10 px-1.5 py-0.5 text-[10px] font-bold rounded-md tabular-nums shrink-0 ${
+                          isCollapsed
+                            ? 'lg:absolute lg:top-1 lg:right-1 lg:px-1 lg:py-0 lg:text-[9px] lg:leading-tight'
+                            : ''
+                        }`}
                         style={
                           isActive
                             ? {
                                 backgroundColor: 'rgba(255,255,255,0.22)',
                                 color: 'var(--hy-primary-contrast)',
                               }
-                            : idx % 2 === 1
-                              ? {
-                                  backgroundColor: 'var(--hy-secondary-soft)',
-                                  color: 'var(--hy-secondary)',
-                                }
-                              : {
-                                  backgroundColor: 'var(--hy-primary-soft)',
-                                  color: 'var(--hy-primary)',
-                                }
+                            : {
+                                backgroundColor: 'var(--hy-primary-soft)',
+                                color: 'var(--hy-primary)',
+                              }
                         }
                       >
                         {toPersianDigits(item.badge, language)}
@@ -293,21 +324,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Bottom: Clean Footer Metadata */}
         <div
-          className="px-4 py-3.5 border-t space-y-2"
+          className={`px-3.5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pb-3 border-t flex items-center ${
+            isCollapsed ? 'lg:justify-center' : 'justify-between'
+          } text-[11px]`}
           style={{
             borderColor: 'var(--hy-border)',
-            backgroundColor: 'var(--hy-surface-muted)',
+            backgroundColor: 'var(--hy-surface)',
+            color: 'var(--hy-text-muted)',
           }}
         >
-          <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--hy-text-muted)' }}>
-            <span className="flex items-center gap-1.5 font-medium">
-              <ShieldCheck className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
-              <span>{t.localModeBadge}</span>
-            </span>
-            <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--hy-text-subtle)' }}>
-              {t.versionBadge}
-            </span>
-          </div>
+          <span className="flex items-center gap-1.5 font-medium truncate" title={t.localModeBadge}>
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hy-primary)' }} />
+            <span className={`truncate ${isCollapsed ? 'lg:hidden' : ''}`}>{t.localModeBadge}</span>
+          </span>
+          <span
+            className={`text-[10px] font-mono tabular-nums shrink-0 ${isCollapsed ? 'lg:hidden' : ''}`}
+            style={{ color: 'var(--hy-text-subtle)' }}
+          >
+            {t.versionBadge}
+          </span>
         </div>
       </aside>
     </>

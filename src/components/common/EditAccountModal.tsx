@@ -272,17 +272,23 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
         <div className="space-y-1">
           <label className="block text-xs font-semibold text-[var(--hy-text)]">
             {isEn ? 'Full / Display Name' : 'نام و نام خانوادگی (نام نمایشی)'}{' '}
-            <span className="text-rose-500">*</span>
+            <span className="text-[var(--hy-danger)]">*</span>
           </label>
           <div className="relative">
-            <User className="w-4 h-4 text-[var(--hy-text-subtle)] absolute right-3 top-2.5" />
+            <User
+              className={`w-4 h-4 text-[var(--hy-text-subtle)] absolute top-2.5 ${
+                isEn ? 'left-3' : 'right-3'
+              }`}
+            />
             <input
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={isEn ? 'e.g. Sara Mohammadi' : 'مثلاً: سارا محمدی'}
-              className="hy-input w-full pr-9 pl-3 py-2 text-xs rounded-xl"
+              className={`hy-input w-full py-2 text-xs rounded-xl ${
+                isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
+              }`}
             />
           </div>
         </div>
@@ -294,14 +300,20 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
               {isEn ? 'Email Address' : 'ایمیل (جهت بازیابی و تایید امنیتی)'}
             </label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-[var(--hy-text-subtle)] absolute right-3 top-2.5" />
+              <Mail
+                className={`w-4 h-4 text-[var(--hy-text-subtle)] absolute top-2.5 ${
+                  isEn ? 'left-3' : 'right-3'
+                }`}
+              />
               <input
                 type="email"
                 dir="ltr"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@example.com"
-                className="hy-input w-full pr-9 pl-3 py-2 text-xs rounded-xl"
+                className={`hy-input w-full py-2 text-xs rounded-xl text-left ${
+                  isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
+                }`}
               />
             </div>
           </div>
@@ -311,14 +323,20 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
               {isEn ? 'Phone Number' : 'شماره تماس'}
             </label>
             <div className="relative">
-              <Phone className="w-4 h-4 text-[var(--hy-text-subtle)] absolute right-3 top-2.5" />
+              <Phone
+                className={`w-4 h-4 text-[var(--hy-text-subtle)] absolute top-2.5 ${
+                  isEn ? 'left-3' : 'right-3'
+                }`}
+              />
               <input
                 type="tel"
                 dir="ltr"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="09123456789"
-                className="hy-input w-full pr-9 pl-3 py-2 text-xs rounded-xl"
+                className={`hy-input w-full py-2 text-xs rounded-xl text-left ${
+                  isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
+                }`}
               />
             </div>
           </div>
@@ -359,14 +377,20 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
                     {isEn ? 'Current Password' : 'رمز عبور فعلی'}
                   </label>
                   <div className="relative">
-                    <Lock className="w-3.5 h-3.5 text-[var(--hy-text-subtle)] absolute right-3 top-2.5" />
+                    <Lock
+                      className={`w-3.5 h-3.5 text-[var(--hy-text-subtle)] absolute top-2.5 ${
+                        isEn ? 'left-3' : 'right-3'
+                      }`}
+                    />
                     <input
                       type="password"
                       dir="ltr"
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       placeholder="••••••"
-                      className="hy-input w-full pr-8 pl-3 py-1.5 text-xs rounded-lg"
+                      className={`hy-input w-full py-1.5 text-xs rounded-lg ${
+                        isEn ? 'pl-8 pr-3' : 'pr-8 pl-3'
+                      }`}
                     />
                   </div>
                 </div>
@@ -404,8 +428,8 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
         )}
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/35 text-[var(--hy-text)] text-xs flex items-start gap-2 leading-relaxed">
-            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+          <div className="p-3 rounded-xl hy-alert-danger text-xs flex items-start gap-2 leading-relaxed">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}

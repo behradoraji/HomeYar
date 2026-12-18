@@ -322,7 +322,7 @@ const MotionStageScene: React.FC<{
                 <Wallet className="w-3 h-3 text-[var(--hy-primary)]" />
                 <span>{isEn ? 'Petty Cash' : 'باقی‌مانده تنخواه'}</span>
               </div>
-              <div className="text-xs font-bold text-emerald-600 mt-1 tabular-nums">
+              <div className="text-xs font-bold text-[var(--hy-success-text)] mt-1 tabular-nums">
                 {isEn ? '3.8M' : '۳٫۸ میلیون'}
               </div>
             </motion.div>
@@ -421,7 +421,7 @@ const MotionStageScene: React.FC<{
                 initial={{ scale: 0 }}
                 animate={{ scale: 1 }}
                 transition={{ delay: 0.25 + i * 0.14, duration: 0.2 }}
-                className="w-5 h-5 rounded-md bg-emerald-500/15 text-emerald-600 flex items-center justify-center shrink-0"
+                className="w-5 h-5 rounded-md bg-emerald-500/15 text-[var(--hy-success-text)] flex items-center justify-center shrink-0"
               >
                 <Check className="w-3.5 h-3.5" />
               </motion.div>
@@ -446,7 +446,7 @@ const MotionStageScene: React.FC<{
             </motion.div>
           </div>
           {[
-            { title: isEn ? 'Electricity Bill Due' : 'سررسید قبض برق', tag: isEn ? 'Today' : 'امروز', tone: 'text-amber-600' },
+            { title: isEn ? 'Electricity Bill Due' : 'سررسید قبض برق', tag: isEn ? 'Today' : 'امروز', tone: 'text-[var(--hy-warning-text)]' },
             { title: isEn ? 'Boiler Seasonal Check' : 'سرویس فصلی پکیج', tag: isEn ? '3 days' : '۳ روز دیگر', tone: 'text-[var(--hy-primary)]' },
             { title: isEn ? 'Refrigerator Warranty' : 'پایان گارانتی یخچال', tag: isEn ? '18 days' : '۱۸ روز دیگر', tone: 'text-[var(--hy-text-muted)]' },
           ].map((item, idx) => (
@@ -539,7 +539,7 @@ const MotionStageScene: React.FC<{
               className="flex items-center justify-between text-[11px] pt-1 text-[var(--hy-text-muted)] tabular-nums"
             >
               <span>{isEn ? 'Amount: 420,000 Toman' : 'مبلغ استخراج‌شده: ۴۲۰٬۰۰۰ تومان'}</span>
-              <span className="text-emerald-600 font-semibold">
+              <span className="text-[var(--hy-success-text)] font-semibold">
                 {isEn ? 'Due: 1405/09/25' : 'مهلت: ۱۴۰۵/۰۹/۲۵'}
               </span>
             </motion.div>
@@ -693,7 +693,7 @@ const MotionStageScene: React.FC<{
               transition={{ delay: 0.1 }}
               className="p-3 rounded-xl bg-[var(--hy-surface-elevated)] border border-[var(--hy-border)] space-y-1.5"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <FileSpreadsheet className="w-4 h-4 text-[var(--hy-success-text)]" />
               <div className="text-xs font-bold text-[var(--hy-text)]">
                 {isEn ? '6 Themes & Excel' : '۶ تم و خروجی اکسل'}
               </div>
@@ -799,6 +799,7 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
   return (
     <div
       dir={isEn ? 'ltr' : 'rtl'}
+      data-hy-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/55 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"

@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
+  AppLanguage,
   ReminderItem,
   NavigationModule,
   TaskItem,
@@ -27,9 +28,7 @@ import {
   addPersianMonths,
 } from '../../utils/persianDate';
 import {
-  Bell,
   Plus,
-  AlertTriangle,
   Clock,
   CheckCircle,
   ExternalLink,
@@ -50,10 +49,22 @@ import {
   Car,
   StickyNote,
   Trash2,
+  Mic,
+  Volume2,
+  Square,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { PersianDatePicker } from '../common/PersianDatePicker';
 import { CurrencyInput } from '../common/CurrencyInput';
+import { AudioAlertStudio } from '../common/AudioAlertStudio';
+import {
+  AUDIO_CONFIG_UPDATED_EVENT,
+  AudioAlertConfig,
+  AudioAlertScope,
+  getAudioAlertConfig,
+  playProfileAudioAlert,
+  stopActiveAlertAudio,
+} from '../../utils/customAudioAlert';
 
 export interface ReminderSyncOptions {
   syncToModule: boolean;
@@ -73,6 +84,7 @@ interface RemindersModuleProps {
   calendarNotes?: CalendarNote[];
   familyMembers?: FamilyMember[];
   currentUserRole?: UserRole;
+  language?: AppLanguage;
   onDismissReminder: (reminderId: string) => void;
   onAddReminder: (
     reminder: Omit<ReminderItem, 'id' | 'isDismissed'>,
@@ -115,14 +127,14 @@ const TYPE_META: Record<
   ReminderItem['type'],
   { label: string; icon: React.ComponentType<{ className?: string }>; color: string }
 > = {
-  bill: { label: 'سررسید قبوض', icon: Zap, color: 'text-amber-600 bg-amber-50' },
-  installment: { label: 'اقساط و وام', icon: CreditCard, color: 'text-rose-600 bg-rose-50' },
-  vehicle: { label: 'خودرو و سرویس ماشین', icon: Car, color: 'text-sky-600 bg-sky-50' },
-  maintenance: { label: 'سرویس و تعمیر', icon: Wrench, color: 'text-blue-600 bg-blue-50' },
-  warranty: { label: 'انقضای گارانتی', icon: Shield, color: 'text-emerald-600 bg-emerald-50' },
-  document: { label: 'انقضای مدارک و بیمه', icon: FileText, color: 'text-purple-600 bg-purple-50' },
-  shopping: { label: 'موجودی و خرید', icon: ShoppingCart, color: 'text-orange-600 bg-orange-50' },
-  task: { label: 'وظایف خانواده', icon: Users, color: 'text-stone-600 bg-stone-50' },
+  bill: { label: 'سررسید قبوض', icon: Zap, color: 'hy-badge-warning' },
+  installment: { label: 'اقساط و وام', icon: CreditCard, color: 'hy-badge-danger' },
+  vehicle: { label: 'خودرو و سرویس ماشین', icon: Car, color: 'hy-badge-info' },
+  maintenance: { label: 'سرویس و تعمیر', icon: Wrench, color: 'hy-badge-info' },
+  warranty: { label: 'انقضای گارانتی', icon: Shield, color: 'hy-badge-success' },
+  document: { label: 'انقضای مدارک و بیمه', icon: FileText, color: 'hy-badge-primary' },
+  shopping: { label: 'موجودی و خرید', icon: ShoppingCart, color: 'hy-badge-warning' },
+  task: { label: 'وظایف خانواده', icon: Users, color: 'hy-badge-neutral' },
 };
 
 const TARGET_MODULE_LABELS: Partial<Record<NavigationModule, string>> = {
@@ -183,6 +195,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
   calendarNotes = [],
   familyMembers = [],
   currentUserRole = 'owner',
+  language = 'fa',
   onDismissReminder,
   onAddReminder,
   onAddCalendarNote,
@@ -196,6 +209,56 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [filterUrgency, setFilterUrgency] = useState<'all' | 'urgent' | 'normal'>('all');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [audioStudioState, setAudioStudioState] = useState<{
+    isOpen: boolean;
+    scope: AudioAlertScope;
+    itemId: string;
+  }>({ isOpen: false, scope: 'bills', itemId: '' });
+  const [audioConfig, setAudioConfig] = useState<AudioAlertConfig>(() =>
+    getAudioAlertConfig(homeId)
+  );
+  const [playingEventKey, setPlayingEventKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAudioConfig(getAudioAlertConfig(homeId));
+  }, [homeId]);
+
+  useEffect(() => {
+    const handleSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ homeId?: string; config?: AudioAlertConfig }>).detail;
+      if (detail?.homeId === homeId && detail.config) {
+        setAudioConfig(detail.config);
+      } else {
+        setAudioConfig(getAudioAlertConfig(homeId));
+      }
+    };
+    window.addEventListener(AUDIO_CONFIG_UPDATED_EVENT, handleSync);
+    return () => {
+      window.removeEventListener(AUDIO_CONFIG_UPDATED_EVENT, handleSync);
+      stopActiveAlertAudio();
+    };
+  }, [homeId]);
+
+  const handleTogglePlayDueAudio = async (
+    key: string,
+    scope: AudioAlertScope,
+    itemId?: string
+  ) => {
+    if (playingEventKey === key) {
+      stopActiveAlertAudio();
+      setPlayingEventKey(null);
+      return;
+    }
+    setPlayingEventKey(key);
+    await playProfileAudioAlert({
+      homeId,
+      scope,
+      itemId,
+      onEnded: () => setPlayingEventKey(null),
+    });
+  };
+
+  const audioClipsCount = Object.keys(audioConfig.clips).length;
 
   // Calendar Navigation State (default to current month if it has events, otherwise earliest month with due events)
   const [calYear, setCalYear] = useState(() => {
@@ -278,8 +341,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           kind: 'task',
           kindLabel: 'وظیفه',
           targetModule: 'tasks',
-          badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-          dotClass: 'bg-emerald-600',
+          badgeClass: 'hy-badge-success',
+          dotClass: 'bg-[var(--hy-success)]',
           defaultAssignee: t.assignedToMemberName,
         });
       });
@@ -300,8 +363,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           kind: 'maintenance',
           kindLabel: 'تعمیر',
           targetModule: 'maintenance',
-          badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
-          dotClass: 'bg-blue-600',
+          badgeClass: 'hy-badge-info',
+          dotClass: 'bg-[var(--hy-info)]',
         });
       });
 
@@ -318,8 +381,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
         kind: 'schedule',
         kindLabel: 'سرویس دوره‌ای',
         targetModule: 'maintenance',
-        badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-        dotClass: 'bg-indigo-600',
+        badgeClass: 'hy-badge-primary',
+        dotClass: 'bg-[var(--hy-primary)]',
       });
     });
 
@@ -337,8 +400,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           kind: 'bill',
           kindLabel: 'قبض',
           targetModule: 'services',
-          badgeClass: 'bg-amber-50 text-amber-900 border-amber-200',
-          dotClass: 'bg-amber-600',
+          badgeClass: 'hy-badge-warning',
+          dotClass: 'bg-[var(--hy-warning)]',
         });
       });
 
@@ -366,11 +429,15 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           kindLabel: isPaidMonth ? 'قسط پرداخت‌شده' : isNextPendingMonth ? 'قسط پیش‌رو' : 'قسط ماهانه',
           targetModule: 'installments',
           badgeClass: isPaidMonth
-            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            ? 'hy-badge-success'
             : isNextPendingMonth
-              ? 'bg-rose-50 text-rose-800 border-rose-200'
-              : 'bg-rose-50/70 text-rose-700 border-rose-200/70',
-          dotClass: isPaidMonth ? 'bg-emerald-600' : isNextPendingMonth ? 'bg-rose-600' : 'bg-rose-400',
+              ? 'hy-badge-danger'
+              : 'hy-badge-danger opacity-80',
+          dotClass: isPaidMonth
+            ? 'bg-[var(--hy-success)]'
+            : isNextPendingMonth
+              ? 'bg-[var(--hy-danger)]'
+              : 'bg-[var(--hy-danger)] opacity-60',
           isPaidInstallment: isPaidMonth,
           isFutureInstallmentBeyondNext: !isPaidMonth && !isNextPendingMonth,
         });
@@ -397,8 +464,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           kind: 'vehicle',
           kindLabel: 'خودرو',
           targetModule: 'vehicles',
-          badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
-          dotClass: 'bg-sky-600',
+          badgeClass: 'hy-badge-info',
+          dotClass: 'bg-[var(--hy-info)]',
         });
       });
     });
@@ -427,10 +494,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
         kindLabel: TYPE_META[r.type]?.label || 'یادآور',
         targetModule: resolvedTarget,
         badgeClass:
-          r.urgency === 'urgent'
-            ? 'bg-rose-50 text-rose-800 border-rose-200'
-            : 'bg-purple-50 text-purple-800 border-purple-200',
-        dotClass: r.urgency === 'urgent' ? 'bg-rose-600' : 'bg-purple-600',
+          r.urgency === 'urgent' ? 'hy-badge-danger' : 'hy-badge-primary',
+        dotClass: r.urgency === 'urgent' ? 'bg-[var(--hy-danger)]' : 'bg-[var(--hy-primary)]',
       });
     });
 
@@ -617,34 +682,43 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {/* View Toggle */}
-          <div className="flex items-center bg-[var(--hy-surface-muted)] p-1 rounded-xl text-xs font-semibold border border-[var(--hy-border)]">
+          <div className="hy-segmented">
             <button
               type="button"
               onClick={() => setViewMode('calendar')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'calendar'
-                  ? 'bg-[var(--hy-surface)] text-[var(--hy-primary)] shadow-xs'
-                  : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+              className={`hy-segmented-btn flex items-center gap-1.5 cursor-pointer ${
+                viewMode === 'calendar' ? 'hy-segmented-btn-active' : ''
               }`}
             >
-              <CalendarIcon className="w-3.5 h-3.5" />
+              <CalendarIcon className="w-3.5 h-3.5 shrink-0" />
               <span>تقویم ماهانه</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-[var(--hy-surface)] text-[var(--hy-primary)] shadow-xs'
-                  : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+              className={`hy-segmented-btn flex items-center gap-1.5 cursor-pointer ${
+                viewMode === 'list' ? 'hy-segmented-btn-active' : ''
               }`}
             >
-              <List className="w-3.5 h-3.5" />
+              <List className="w-3.5 h-3.5 shrink-0" />
               <span>نمای لیستی ({toPersianDigits(reminders.length)})</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setAudioStudioState({ isOpen: true, scope: 'bills', itemId: '' })}
+            className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+            title="ضبط یا آپلود فایل صوتی یادآور برای سررسید قبوض و اقساط"
+          >
+            <Mic className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              هشدار صوتی قبوض و اقساط
+              {audioClipsCount > 0 ? ` (${toPersianDigits(audioClipsCount)})` : ''}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -662,9 +736,9 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
               setSyncVehicleId('');
               setIsAddModalOpen(true);
             }}
-            className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+            className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>تنظیم یادآور جدید</span>
           </button>
         </div>
@@ -672,17 +746,17 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
 
       {/* Manager Due-Date Alert & Targeted Member Notification Dispatch */}
       {dueOrOverdueAlerts.length > 0 && (
-        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+        <div className="hy-alert-warning p-4 sm:p-5 rounded-2xl space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-amber-100 text-amber-900 shrink-0">
+              <div className="hy-badge-warning p-2 rounded-xl shrink-0">
                 <BellRing className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900">
+                <h3 className="text-xs sm:text-sm font-bold text-[var(--hy-text)]">
                   پیام به مدیر: {toPersianDigits(dueOrOverdueAlerts.length)} مورد به زمان سررسید رسیده یا معوق است
                 </h3>
-                <p className="text-[11px] text-stone-600">
+                <p className="text-[11px] text-[var(--hy-text-muted)]">
                   {isAdminOrOwner
                     ? 'می‌توانید برای هر مورد مشخص کنید نوتیفیکیشن یادآوری برای کدام یک از اعضای خانواده ارسال شود.'
                     : 'موارد نزدیک به سررسید که نیازمند پیگیری هستند:'}
@@ -703,17 +777,17 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
               return (
                 <div
                   key={ev.id}
-                  className="hy-card p-3 rounded-xl border-amber-200/80 flex flex-col justify-between gap-2.5"
+                  className="hy-card p-3 rounded-xl border-[var(--hy-warning-border)] flex flex-col justify-between gap-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 mb-0.5">
                         <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${ev.badgeClass}`}
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap ${ev.badgeClass}`}
                         >
                           {ev.kindLabel}
                         </span>
-                        <span className="text-[10px] font-semibold text-rose-700">
+                        <span className="text-[10px] font-semibold text-[var(--hy-danger-text)] tabular-nums">
                           {ev.daysLeft < 0
                             ? `گذشته (${toPersianDigits(ev.dueDate)})`
                             : ev.daysLeft === 0
@@ -721,29 +795,74 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                               : `${toPersianDigits(ev.daysLeft)} روز مانده`}
                         </span>
                       </div>
-                      <h4 className="text-xs font-bold text-stone-900 truncate">{ev.title}</h4>
-                      <span className="text-[11px] text-stone-500 block truncate">{ev.subtitle}</span>
+                      <h4 className="text-xs font-bold text-[var(--hy-text)] truncate">{ev.title}</h4>
+                      <span className="text-[11px] text-[var(--hy-text-muted)] block truncate">{ev.subtitle}</span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(ev.targetModule, {
-                          itemId: ev.sourceId,
-                          itemTitle: ev.title,
-                          itemKind: ev.kind,
-                          dueDate: ev.dueDate,
-                        })
-                      }
-                      className="text-[11px] font-semibold text-amber-800 hover:underline shrink-0 cursor-pointer flex items-center gap-1"
-                    >
-                      <span>مشاهده در {TARGET_MODULE_LABELS[ev.targetModule] || 'ماژول مرتبط'}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(ev.kind === 'bill' || ev.kind === 'installment') && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleTogglePlayDueAudio(
+                                `due_${ev.id}`,
+                                ev.kind === 'installment' ? 'installments' : 'bills',
+                                ev.sourceId
+                              )
+                            }
+                            className="hy-icon-btn p-1.5 rounded-lg cursor-pointer"
+                            style={{
+                              color:
+                                playingEventKey === `due_${ev.id}`
+                                  ? 'var(--hy-primary)'
+                                  : 'var(--hy-text-muted)',
+                            }}
+                            title="پخش هشدار صوتی سررسید"
+                          >
+                            {playingEventKey === `due_${ev.id}` ? (
+                              <Square className="w-3.5 h-3.5" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAudioStudioState({
+                                isOpen: true,
+                                scope: ev.kind === 'installment' ? 'installments' : 'bills',
+                                itemId: ev.sourceId || '',
+                              })
+                            }
+                            className="hy-icon-btn p-1.5 rounded-lg cursor-pointer text-[var(--hy-text-muted)]"
+                            title="ضبط یا آپلود فایل صوتی برای این سررسید"
+                          >
+                            <Mic className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigate(ev.targetModule, {
+                            itemId: ev.sourceId,
+                            itemTitle: ev.title,
+                            itemKind: ev.kind,
+                            dueDate: ev.dueDate,
+                          })
+                        }
+                        className="text-[11px] font-semibold text-[var(--hy-primary)] hover:underline shrink-0 cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <span>مشاهده در {TARGET_MODULE_LABELS[ev.targetModule] || 'ماژول مرتبط'}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </button>
+                    </div>
                   </div>
 
                   {isAdminOrOwner && onNotifyMember && familyMembers.length > 0 && (
-                    <div className="pt-2 border-t border-stone-100 flex items-center gap-2">
+                    <div className="pt-2 border-t border-[var(--hy-border)] flex items-center gap-2">
                       <select
                         value={chosenAssignee}
                         onChange={(e) =>
@@ -752,7 +871,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                             [ev.id]: e.target.value,
                           }))
                         }
-                        className="grow px-2 py-1 text-[11px] border border-stone-200 rounded-lg bg-stone-50 text-stone-800 cursor-pointer"
+                        className="hy-input grow px-2 py-1 text-[11px] rounded-lg cursor-pointer"
                       >
                         {familyMembers.map((m) => (
                           <option key={m.id} value={m.name}>
@@ -764,10 +883,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => handleDispatchMemberNotification(ev)}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                          sentTo
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'hy-btn-primary'
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                          sentTo ? 'hy-badge-success' : 'hy-btn-primary'
                         }`}
                       >
                         {sentTo ? (
@@ -797,25 +914,25 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           {/* Calendar Grid (8 cols) */}
           <div className="hy-card lg:col-span-8 min-w-0 overflow-hidden p-3 sm:p-5 rounded-2xl space-y-4">
             {/* Calendar Header & Month Navigation */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-stone-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--hy-border)]">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handlePrevMonth}
-                  className="p-1.5 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-100 cursor-pointer"
+                  className="hy-icon-btn p-1.5 rounded-lg border border-[var(--hy-border)] text-[var(--hy-text-muted)] cursor-pointer"
                   title="ماه قبل"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
                 <div className="min-w-[130px] text-center">
-                  <span className="text-sm font-bold text-stone-900">
+                  <span className="text-sm font-bold text-[var(--hy-text)] tabular-nums">
                     {PERSIAN_MONTHS[calMonth - 1]} {toPersianDigits(calYear)}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={handleNextMonth}
-                  className="p-1.5 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-100 cursor-pointer"
+                  className="hy-icon-btn p-1.5 rounded-lg border border-[var(--hy-border)] text-[var(--hy-text-muted)] cursor-pointer"
                   title="ماه بعد"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -834,7 +951,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                         setSelectedDay(1);
                       }
                     }}
-                    className="px-2.5 py-1.5 text-[11px] border border-stone-200 rounded-lg bg-stone-50 text-stone-700 cursor-pointer"
+                    className="hy-input px-2.5 py-1.5 text-[11px] rounded-lg cursor-pointer"
                   >
                     <option value={`${calYear}-${calMonth}`}>
                       پرش به ماه‌های دارای سررسید...
@@ -850,7 +967,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                 <button
                   type="button"
                   onClick={handleJumpToToday}
-                  className="px-3 py-1.5 text-[11px] font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
+                  className="hy-btn-soft px-3 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer whitespace-nowrap tabular-nums"
                 >
                   امروز ({today.str})
                 </button>
@@ -858,42 +975,38 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
             </div>
 
             {/* Legend */}
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-600">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--hy-text-muted)]">
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                تعمیرات
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--hy-info)]" />
+                تعمیرات و خودرو
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--hy-primary)]" />
                 سرویس دوره‌ای
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--hy-success)]" />
                 وظایف اعضا
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--hy-warning)]" />
                 قبوض
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-600" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--hy-danger)]" />
                 اقساط و فوری
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
-                خودرو
               </span>
             </div>
 
             {/* Weekday Headers */}
-            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-stone-600 pb-1 [&>*]:min-w-0">
+            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[var(--hy-text-muted)] pb-1 [&>*]:min-w-0">
               {PERSIAN_WEEK_DAYS_FULL.map((w, idx) => (
                 <div
                   key={w}
                   className={`py-1.5 px-0.5 rounded-lg truncate border ${
                     idx === 6
-                      ? 'text-rose-700 bg-rose-50/80 border-rose-200/80'
-                      : 'bg-stone-100/80 border-stone-200/90'
+                      ? 'hy-badge-danger'
+                      : 'bg-[var(--hy-surface-muted)] border-[var(--hy-border)]'
                   }`}
                 >
                   <span className="hidden sm:inline">{w}</span>
@@ -905,7 +1018,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
             {/* Calendar Days Grid */}
             <div className="grid grid-cols-7 gap-1.5 [&>*]:min-w-0">
               {Array.from({ length: firstWeekday }).map((_, i) => (
-                <div key={`empty_${i}`} className="min-h-[60px] sm:min-h-[84px] rounded-xl bg-stone-50/75 border border-stone-200/60" />
+                <div key={`empty_${i}`} className="min-h-[60px] sm:min-h-[84px] rounded-xl bg-[var(--hy-surface-muted)]/60 border border-[var(--hy-border)]" />
               ))}
 
               {Array.from({ length: daysInMonth }).map((_, idx) => {
@@ -928,7 +1041,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                         ? 'border-2 shadow-2xs'
                         : isToday
                           ? 'bg-[var(--hy-primary-soft)]'
-                          : 'border-[var(--hy-border)] bg-[var(--hy-surface)]'
+                          : 'border-[var(--hy-border)] bg-[var(--hy-surface)] hover:border-[var(--hy-border-strong)]'
                     }`}
                     style={
                       isSelected
@@ -947,7 +1060,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                           isToday
                             ? 'hy-btn-primary'
                             : isFriday
-                              ? 'text-rose-600'
+                              ? 'text-[var(--hy-danger)]'
                               : 'text-[var(--hy-text)]'
                         }`}
                       >
@@ -957,7 +1070,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                         {dayNotes.length > 0 && (
                           <span
                             title={`${toPersianDigits(dayNotes.length)} یادداشت`}
-                            className="inline-flex items-center text-[9px] font-bold px-1 rounded bg-amber-100 text-amber-900 tabular-nums"
+                            className="hy-badge-warning inline-flex items-center text-[9px] font-bold px-1 rounded tabular-nums"
                           >
                             <StickyNote className="w-2.5 h-2.5" />
                           </span>
@@ -975,7 +1088,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                       {dayEvents.slice(0, 2).map((ev) => (
                         <div
                           key={ev.id}
-                          className={`hidden sm:flex items-center gap-1 px-1 py-0.5 rounded text-[9px] font-medium min-w-0 border ${ev.badgeClass}`}
+                          className={`hidden sm:flex items-center gap-1 px-1 py-0.5 rounded text-[9px] font-medium min-w-0 ${ev.badgeClass}`}
                           title={ev.title}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ev.dotClass}`} />
@@ -983,7 +1096,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                         </div>
                       ))}
                       {dayEvents.length > 2 && (
-                        <div className="hidden sm:block text-[9px] text-stone-500 font-semibold px-1 truncate">
+                        <div className="hidden sm:block text-[9px] text-[var(--hy-text-subtle)] font-semibold px-1 truncate tabular-nums">
                           +{toPersianDigits(dayEvents.length - 2)} مورد دیگر
                         </div>
                       )}
@@ -1105,22 +1218,67 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onNavigate(ev.targetModule, {
-                                itemId: ev.sourceId,
-                                itemTitle: ev.title,
-                                itemKind: ev.kind,
-                                dueDate: ev.dueDate,
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold hy-btn-soft border border-[var(--hy-primary-soft-border)] cursor-pointer transition-colors mr-auto"
-                            title="رفتن به ماژول مرتبط"
-                          >
-                            <span>رفتن به {targetLabel}</span>
-                            <ExternalLink className="w-3 h-3 shrink-0" />
-                          </button>
+                          <div className="flex items-center gap-1.5 mr-auto">
+                            {(ev.kind === 'bill' || ev.kind === 'installment') && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleTogglePlayDueAudio(
+                                      `day_${ev.id}`,
+                                      ev.kind === 'installment' ? 'installments' : 'bills',
+                                      ev.sourceId
+                                    )
+                                  }
+                                  className="hy-icon-btn p-1.5 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] cursor-pointer"
+                                  style={{
+                                    color:
+                                      playingEventKey === `day_${ev.id}`
+                                        ? 'var(--hy-primary)'
+                                        : 'var(--hy-text-muted)',
+                                  }}
+                                  title="پخش هشدار صوتی سررسید"
+                                >
+                                  {playingEventKey === `day_${ev.id}` ? (
+                                    <Square className="w-3 h-3" />
+                                  ) : (
+                                    <Volume2 className="w-3 h-3" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAudioStudioState({
+                                      isOpen: true,
+                                      scope: ev.kind === 'installment' ? 'installments' : 'bills',
+                                      itemId: ev.sourceId || '',
+                                    })
+                                  }
+                                  className="hy-icon-btn p-1.5 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] text-[var(--hy-text-muted)] cursor-pointer"
+                                  title="ضبط یا آپلود فایل صوتی برای این سررسید"
+                                >
+                                  <Mic className="w-3 h-3" />
+                                </button>
+                              </>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate(ev.targetModule, {
+                                  itemId: ev.sourceId,
+                                  itemTitle: ev.title,
+                                  itemKind: ev.kind,
+                                  dueDate: ev.dueDate,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold hy-btn-soft border border-[var(--hy-primary-soft-border)] cursor-pointer transition-colors"
+                              title="رفتن به ماژول مرتبط"
+                            >
+                              <span>رفتن به {targetLabel}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1134,11 +1292,11 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                                 {evNotes.map((note) => (
                                   <div
                                     key={note.id}
-                                    className="px-2.5 py-1.5 rounded-lg bg-amber-50/80 border border-amber-200/80 text-[11px] text-amber-950 flex items-start justify-between gap-2"
+                                    className="px-2.5 py-1.5 rounded-lg bg-[var(--hy-warning-soft)] border border-[var(--hy-warning-border)] text-[11px] text-[var(--hy-text)] flex items-start justify-between gap-2"
                                   >
                                     <div className="min-w-0">
                                       <p className="break-words leading-relaxed">{note.note}</p>
-                                      <span className="text-[10px] text-amber-800/80">
+                                      <span className="text-[10px] text-[var(--hy-text-muted)]">
                                         {note.authorName}
                                       </span>
                                     </div>
@@ -1146,7 +1304,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => onDeleteCalendarNote(note.id)}
-                                        className="p-1 text-rose-600 hover:bg-rose-100 rounded cursor-pointer shrink-0"
+                                        className="p-1 text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded cursor-pointer shrink-0 transition-colors"
                                         title="حذف یادداشت"
                                       >
                                         <Trash2 className="w-3 h-3" />
@@ -1216,10 +1374,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => handleDispatchMemberNotification(ev)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 ${
-                              sentTo
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'hy-btn-primary'
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap ${
+                              sentTo ? 'hy-badge-success' : 'hy-btn-primary'
                             }`}
                           >
                             {sentTo ? 'ارسال شد ✓' : 'ارسال'}
@@ -1237,7 +1393,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
               <div className="pt-3 border-t border-[var(--hy-border)] space-y-2.5 mt-auto">
                 <div className="flex items-center justify-between text-xs font-bold text-[var(--hy-text)]">
                   <span className="flex items-center gap-1.5">
-                    <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+                    <StickyNote className="w-3.5 h-3.5 text-[var(--hy-warning)]" />
                     <span>یادداشت‌های این روز ({toPersianDigits(selectedDayNotes.length)})</span>
                   </span>
                 </div>
@@ -1249,11 +1405,11 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                       .map((note) => (
                         <div
                           key={note.id}
-                          className="p-2.5 rounded-xl bg-amber-50/75 border border-amber-200/80 text-[11px] text-amber-950 flex items-start justify-between gap-2"
+                          className="p-2.5 rounded-xl bg-[var(--hy-warning-soft)] border border-[var(--hy-warning-border)] text-[11px] text-[var(--hy-text)] flex items-start justify-between gap-2"
                         >
                           <div className="min-w-0 space-y-0.5">
                             <p className="break-words leading-relaxed">{note.note}</p>
-                            <div className="text-[10px] text-amber-800/80">
+                            <div className="text-[10px] text-[var(--hy-text-muted)]">
                               ثبت توسط {note.authorName}
                             </div>
                           </div>
@@ -1261,7 +1417,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                             <button
                               type="button"
                               onClick={() => onDeleteCalendarNote(note.id)}
-                              className="p-1 text-rose-600 hover:bg-rose-100 rounded-lg cursor-pointer shrink-0"
+                              className="p-1 text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-lg cursor-pointer shrink-0 transition-colors"
                               title="حذف یادداشت"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1307,33 +1463,30 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
         /* VIEW MODE 2: LIST VIEW */
         <div className="space-y-4">
           {/* Filter Tabs */}
-          <div className="flex items-center gap-2 border-b border-stone-200 pb-1 text-xs font-semibold">
+          <div className="hy-segmented overflow-x-auto max-w-full">
             <button
+              type="button"
               onClick={() => setFilterUrgency('all')}
-              className={`px-4 py-2 border-b-2 transition-all cursor-pointer ${
-                filterUrgency === 'all'
-                  ? 'border-amber-800 text-amber-900 font-bold'
-                  : 'border-transparent text-stone-500 hover:text-stone-800'
+              className={`hy-segmented-btn cursor-pointer shrink-0 ${
+                filterUrgency === 'all' ? 'hy-segmented-btn-active' : ''
               }`}
             >
               همه یادآورها ({toPersianDigits(reminders.length)})
             </button>
             <button
+              type="button"
               onClick={() => setFilterUrgency('urgent')}
-              className={`px-4 py-2 border-b-2 transition-all cursor-pointer ${
-                filterUrgency === 'urgent'
-                  ? 'border-rose-600 text-rose-700 font-bold'
-                  : 'border-transparent text-stone-500 hover:text-stone-800'
+              className={`hy-segmented-btn cursor-pointer shrink-0 ${
+                filterUrgency === 'urgent' ? 'hy-segmented-btn-active text-[var(--hy-danger-text)]' : ''
               }`}
             >
               فوری و نزدیک سررسید ({toPersianDigits(urgentCount)})
             </button>
             <button
+              type="button"
               onClick={() => setFilterUrgency('normal')}
-              className={`px-4 py-2 border-b-2 transition-all cursor-pointer ${
-                filterUrgency === 'normal'
-                  ? 'border-amber-800 text-amber-900 font-bold'
-                  : 'border-transparent text-stone-500 hover:text-stone-800'
+              className={`hy-segmented-btn cursor-pointer shrink-0 ${
+                filterUrgency === 'normal' ? 'hy-segmented-btn-active' : ''
               }`}
             >
               عادی و بلندمدت
@@ -1342,9 +1495,9 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
 
           {filteredReminders.length === 0 ? (
             <div className="hy-card p-12 text-center rounded-2xl space-y-2">
-              <CheckCircle className="w-10 h-10 text-emerald-500 mx-auto" />
-              <h3 className="text-sm font-bold text-stone-800">هیچ یادآوری معوقه‌ای وجود ندارد</h3>
-              <p className="text-xs text-stone-400">
+              <CheckCircle className="w-10 h-10 text-[var(--hy-success)] mx-auto" />
+              <h3 className="text-sm font-bold text-[var(--hy-text)]">هیچ یادآوری معوقه‌ای وجود ندارد</h3>
+              <p className="text-xs text-[var(--hy-text-muted)]">
                 تمام کارها، قبوض و گارانتی‌ها در وضعیت منظم و به‌روز قرار دارند.
               </p>
             </div>
@@ -1361,43 +1514,41 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                   <div
                     key={rem.id}
                     className={`hy-card p-5 rounded-2xl space-y-3 flex flex-col justify-between ${
-                      rem.urgency === 'urgent' ? 'border-amber-300' : ''
+                      rem.urgency === 'urgent' ? 'border-[var(--hy-warning-border)]' : ''
                     }`}
                   >
                     <div className="space-y-2">
-                      <div className="flex items-start justify-between">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <div className={`p-2 rounded-xl ${meta.color}`}>
                             <Icon className="w-4 h-4" />
                           </div>
-                          <span className="text-[11px] font-semibold text-stone-500">
+                          <span className="text-[11px] font-semibold text-[var(--hy-text-muted)]">
                             {meta.label}
                           </span>
                         </div>
 
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                            rem.urgency === 'urgent'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-stone-100 text-stone-600'
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
+                            rem.urgency === 'urgent' ? 'hy-badge-danger' : 'hy-badge-neutral'
                           }`}
                         >
                           {rem.urgency === 'urgent' ? 'فوری' : 'عادی'}
                         </span>
                       </div>
 
-                      <h3 className="text-sm font-bold text-stone-900 leading-snug">{rem.title}</h3>
+                      <h3 className="text-sm font-bold text-[var(--hy-text)] leading-snug">{rem.title}</h3>
 
-                      <p className="text-xs text-stone-600 leading-relaxed">{rem.description}</p>
+                      <p className="text-xs text-[var(--hy-text-muted)] leading-relaxed">{rem.description}</p>
 
-                      <div className="text-[11px] text-stone-400 flex items-center gap-1.5 pt-1">
+                      <div className="text-[11px] text-[var(--hy-text-subtle)] flex items-center gap-1.5 pt-1 tabular-nums">
                         <Clock className="w-3.5 h-3.5" />
                         <span>موعد سررسید: {toPersianDigits(rem.dueDate)}</span>
                       </div>
                     </div>
 
                     {isAdminOrOwner && onNotifyMember && familyMembers.length > 0 && (
-                      <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100 flex items-center gap-2">
+                      <div className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center gap-2">
                         <select
                           value={chosenAssignee}
                           onChange={(e) =>
@@ -1423,10 +1574,8 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                               dueDate: rem.dueDate,
                             })
                           }
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 ${
-                            sentTo
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'hy-btn-primary'
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap ${
+                            sentTo ? 'hy-badge-success' : 'hy-btn-primary'
                           }`}
                         >
                           {sentTo ? 'ارسال شد ✓' : 'ارسال نوتیف'}
@@ -1434,7 +1583,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                       </div>
                     )}
 
-                    <div className="pt-3 border-t border-stone-100 flex items-center justify-between text-xs gap-2">
+                    <div className="pt-3 border-t border-[var(--hy-border)] flex items-center justify-between text-xs gap-2">
                       <button
                         type="button"
                         onClick={() =>
@@ -1445,18 +1594,18 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
                             dueDate: rem.dueDate,
                           })
                         }
-                        className="flex items-center gap-1.5 font-semibold text-amber-800 hover:text-amber-900 cursor-pointer"
+                        className="flex items-center gap-1.5 font-semibold text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                       >
                         <span>
                           رفتن به {TARGET_MODULE_LABELS[resolveReminderTargetModule(rem)] || 'ماژول مرتبط'}
                         </span>
-                        <ExternalLink className="w-3 h-3" />
+                        <ExternalLink className="w-3 h-3 shrink-0" />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => onDismissReminder(rem.id)}
-                        className="px-2.5 py-1 text-[11px] text-stone-500 hover:text-stone-800 hover:bg-stone-100 rounded-md transition-colors cursor-pointer"
+                        className="hy-icon-btn px-2.5 py-1 text-[11px] text-[var(--hy-text-muted)] border border-transparent rounded-lg cursor-pointer whitespace-nowrap"
                       >
                         انجام شد / پنهان‌سازی
                       </button>
@@ -1481,7 +1630,7 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           <form onSubmit={handleSaveReminder} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
-                عنوان یادآور <span className="text-rose-500">*</span>
+                عنوان یادآور <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -1660,6 +1809,18 @@ export const RemindersModule: React.FC<RemindersModuleProps> = ({
           </form>
         </Modal>
       )}
+
+      <AudioAlertStudio
+        isOpen={audioStudioState.isOpen}
+        onClose={() => setAudioStudioState((prev) => ({ ...prev, isOpen: false }))}
+        homeId={homeId}
+        utilities={utilities}
+        installments={installments}
+        initialScope={audioStudioState.scope}
+        initialItemId={audioStudioState.itemId}
+        language={language}
+        onConfigUpdated={(next) => setAudioConfig(next)}
+      />
     </div>
   );
 };

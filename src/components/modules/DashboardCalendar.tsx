@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   UtilityService,
   TaskItem,
@@ -10,6 +11,7 @@ import {
   CalendarNote,
   NavigationModule,
   NavigationDeepLink,
+  AppLanguage,
 } from '../../types';
 import { REMINDER_TYPE_TO_MODULE } from '../../services/storageService';
 import {
@@ -87,6 +89,7 @@ interface DashboardCalendarProps {
     note: string;
   }) => void;
   onDeleteCalendarNote?: (noteId: string) => void;
+  language?: AppLanguage;
 }
 
 export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
@@ -105,12 +108,42 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
   onToggleUtility,
   onAddCalendarNote,
   onDeleteCalendarNote,
+  language = 'fa',
 }) => {
+  const isEn = language === 'en';
+  const prefersReducedMotion = useReducedMotion();
   const today = useMemo(() => getTodayPersian(), []);
   const [activeFilter, setActiveFilter] = useState<CalendarCategoryFilter>('all');
   const [dayNoteInput, setDayNoteInput] = useState('');
   const [eventNoteDrafts, setEventNoteDrafts] = useState<Record<string, string>>({});
   const [openEventNoteBoxId, setOpenEventNoteBoxId] = useState<string | null>(null);
+  const [completingTaskIds, setCompletingTaskIds] = useState<Record<string, boolean>>({});
+  const timersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
+
+  const handleAnimatedCalendarTaskToggle = (taskId: string) => {
+    if (completingTaskIds[taskId]) return;
+    if (prefersReducedMotion) {
+      onToggleTask(taskId);
+      return;
+    }
+    setCompletingTaskIds((prev) => ({ ...prev, [taskId]: true }));
+    timersRef.current[taskId] = window.setTimeout(() => {
+      onToggleTask(taskId);
+      setCompletingTaskIds((prev) => {
+        const next = { ...prev };
+        delete next[taskId];
+        return next;
+      });
+      delete timersRef.current[taskId];
+    }, 320);
+  };
 
   // Collect all bills, tasks, and periodic services / maintenance events
   const allEvents = useMemo<DashboardCalendarEvent[]>(() => {
@@ -133,10 +166,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
         isCompleted: isPaid,
         isUrgent: !isPaid,
         targetModule: 'services',
-        dotClass: isPaid ? 'bg-stone-400' : 'bg-amber-600',
-        badgeClass: isPaid
-          ? 'bg-stone-100 text-stone-600 border-stone-200'
-          : 'bg-amber-50 text-amber-900 border-amber-200',
+        dotClass: isPaid ? 'bg-[var(--hy-text-subtle)]' : 'bg-[var(--hy-warning)]',
+        badgeClass: isPaid ? 'hy-badge-neutral' : 'hy-badge-warning',
       });
     });
 
@@ -159,10 +190,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
         }),
         isUrgent: !t.isCompleted && (t.priority === 'high' || t.priority === 'urgent'),
         targetModule: 'tasks',
-        dotClass: t.isCompleted ? 'bg-stone-400' : 'bg-emerald-600',
-        badgeClass: t.isCompleted
-          ? 'bg-stone-100 text-stone-500 border-stone-200'
-          : 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        dotClass: t.isCompleted ? 'bg-[var(--hy-text-subtle)]' : 'bg-[var(--hy-success)]',
+        badgeClass: t.isCompleted ? 'hy-badge-neutral' : 'hy-badge-success',
       });
     });
 
@@ -182,8 +211,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
         isCompleted: false,
         isUrgent: false,
         targetModule: 'maintenance',
-        dotClass: 'bg-indigo-600',
-        badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+        dotClass: 'bg-[var(--hy-primary)]',
+        badgeClass: 'hy-badge-primary',
       });
     });
 
@@ -206,8 +235,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
           isCompleted: false,
           isUrgent: m.priority === 'high' || m.priority === 'urgent',
           targetModule: 'maintenance',
-          dotClass: 'bg-blue-600',
-          badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+          dotClass: 'bg-[var(--hy-info)]',
+          badgeClass: 'hy-badge-info',
         });
       });
 
@@ -242,15 +271,15 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
           isUrgent: isNextPendingMonth,
           targetModule: 'installments',
           dotClass: isPaidMonth
-            ? 'bg-emerald-500'
+            ? 'bg-[var(--hy-success)]'
             : isNextPendingMonth
-              ? 'bg-rose-600'
-              : 'bg-rose-400',
+              ? 'bg-[var(--hy-danger)]'
+              : 'bg-[var(--hy-warning)]',
           badgeClass: isPaidMonth
-            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            ? 'hy-badge-success'
             : isNextPendingMonth
-              ? 'bg-rose-50 text-rose-800 border-rose-200'
-              : 'bg-rose-50/70 text-rose-700 border-rose-200/70',
+              ? 'hy-badge-danger'
+              : 'hy-badge-warning',
         });
       }
     });
@@ -276,8 +305,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
           isCompleted: false,
           isUrgent: false,
           targetModule: 'vehicles',
-          dotClass: 'bg-sky-600',
-          badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+          dotClass: 'bg-[var(--hy-info)]',
+          badgeClass: 'hy-badge-info',
         });
       });
     });
@@ -315,11 +344,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
         isCompleted: false,
         isUrgent: r.urgency === 'urgent',
         targetModule: resolvedTarget,
-        dotClass: r.urgency === 'urgent' ? 'bg-rose-600' : 'bg-purple-600',
-        badgeClass:
-          r.urgency === 'urgent'
-            ? 'bg-rose-50 text-rose-800 border-rose-200'
-            : 'bg-purple-50 text-purple-800 border-purple-200',
+        dotClass: r.urgency === 'urgent' ? 'bg-[var(--hy-danger)]' : 'bg-[var(--hy-primary)]',
+        badgeClass: r.urgency === 'urgent' ? 'hy-badge-danger' : 'hy-badge-primary',
       });
     });
 
@@ -467,37 +493,37 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
           </div>
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[var(--hy-text)]">
-              تقویم یکپارچه سررسیدهای خانه
+              {isEn ? 'Household Due-Date Calendar' : 'تقویم یکپارچه سررسیدهای خانه'}
             </h3>
             <p className="text-xs text-[var(--hy-text-muted)] mt-0.5">
-              نمایش موعد قبوض، وظایف اعضا و سرویس‌های دوره‌ای در یک نگاه — برای مشاهده جزئیات روی هر روز کلیک کنید
+              {isEn
+                ? 'Bills, tasks, installments, and periodic services — select any day for details'
+                : 'نمایش موعد قبوض، اقساط، وظایف اعضا و سرویس‌های دوره‌ای در یک نگاه'}
             </p>
           </div>
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 bg-[var(--hy-surface-muted)] p-1 rounded-xl text-[11px] font-semibold border border-[var(--hy-border)]">
+        <div className="hy-segmented flex-wrap text-[11px] font-semibold">
           {(
             [
-              { id: 'all', label: 'همه', count: currentMonthRawCounts.all },
-              { id: 'bill', label: 'قبوض', count: currentMonthRawCounts.bill },
-              { id: 'task', label: 'وظایف', count: currentMonthRawCounts.task },
-              { id: 'service', label: 'سرویس‌های دوره‌ای', count: currentMonthRawCounts.service },
+              { id: 'all', label: isEn ? 'All' : 'همه', count: currentMonthRawCounts.all },
+              { id: 'bill', label: isEn ? 'Bills & Loans' : 'قبوض و اقساط', count: currentMonthRawCounts.bill },
+              { id: 'task', label: isEn ? 'Tasks' : 'وظایف', count: currentMonthRawCounts.task },
+              { id: 'service', label: isEn ? 'Services' : 'سرویس‌ها', count: currentMonthRawCounts.service },
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveFilter(tab.id)}
-              className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
-                activeFilter === tab.id
-                  ? 'hy-btn-primary shadow-2xs font-bold'
-                  : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+              className={`hy-segmented-btn cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                activeFilter === tab.id ? 'hy-segmented-btn-active' : ''
               }`}
             >
               <span>{tab.label}</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-black/10 tabular-nums">
-                {toPersianDigits(tab.count)}
+              <span className="text-[10px] opacity-75 tabular-nums">
+                {toPersianDigits(tab.count, language)}
               </span>
             </button>
           ))}
@@ -514,21 +540,21 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
               <button
                 type="button"
                 onClick={handlePrevMonth}
-                className="p-1.5 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-100 cursor-pointer"
-                title="ماه قبل"
+                className="hy-icon-btn p-1.5 rounded-lg border border-[var(--hy-border)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] hover:bg-[var(--hy-surface-muted)] cursor-pointer"
+                title={isEn ? 'Previous month' : 'ماه قبل'}
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className={`w-4 h-4 ${isEn ? 'rotate-180' : ''}`} />
               </button>
-              <div className="min-w-[115px] text-center text-sm font-bold text-stone-900">
-                {PERSIAN_MONTHS[calMonth - 1]} {toPersianDigits(calYear)}
+              <div className="min-w-[115px] text-center text-sm font-bold text-[var(--hy-text)] tabular-nums">
+                {PERSIAN_MONTHS[calMonth - 1]} {toPersianDigits(calYear, language)}
               </div>
               <button
                 type="button"
                 onClick={handleNextMonth}
-                className="p-1.5 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-100 cursor-pointer"
-                title="ماه بعد"
+                className="hy-icon-btn p-1.5 rounded-lg border border-[var(--hy-border)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] hover:bg-[var(--hy-surface-muted)] cursor-pointer"
+                title={isEn ? 'Next month' : 'ماه بعد'}
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className={`w-4 h-4 ${isEn ? 'rotate-180' : ''}`} />
               </button>
             </div>
 
@@ -545,14 +571,14 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                       setSelectedDay(found?.firstDay || 1);
                     }
                   }}
-                  className="px-2 py-1.5 border border-stone-200 rounded-lg bg-stone-50 text-stone-700 cursor-pointer max-w-[190px]"
+                  className="hy-input px-2.5 py-1.5 rounded-lg cursor-pointer max-w-[190px]"
                 >
                   <option value={`${calYear}-${calMonth}`}>
-                    پرش به ماه دارای سررسید...
+                    {isEn ? 'Jump to month...' : 'پرش به ماه دارای سررسید...'}
                   </option>
                   {monthsWithEvents.map((m) => (
                     <option key={`${m.year}-${m.month}`} value={`${m.year}-${m.month}`}>
-                      {PERSIAN_MONTHS[m.month - 1]} {toPersianDigits(m.year)} ({toPersianDigits(m.count)} مورد)
+                      {PERSIAN_MONTHS[m.month - 1]} {toPersianDigits(m.year, language)} ({toPersianDigits(m.count, language)})
                     </option>
                   ))}
                 </select>
@@ -561,26 +587,26 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
               <button
                 type="button"
                 onClick={handleJumpToday}
-                className="hy-btn-soft px-2.5 py-1.5 font-semibold border border-[var(--hy-primary-soft-border)] rounded-lg cursor-pointer"
+                className="hy-btn-soft px-2.5 py-1.5 font-semibold rounded-lg cursor-pointer whitespace-nowrap"
               >
-                امروز
+                {isEn ? 'Today' : 'امروز'}
               </button>
             </div>
           </div>
 
           {/* Color Legend */}
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--hy-text-muted)]">
+          <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--hy-text-muted)]">
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-amber-600" />
-              قبوض
+              <span className="w-2 h-2 rounded-full bg-[var(--hy-warning)]" />
+              {isEn ? 'Bills / Loans' : 'قبوض و اقساط'}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-600" />
-              وظایف
+              <span className="w-2 h-2 rounded-full bg-[var(--hy-success)]" />
+              {isEn ? 'Tasks' : 'وظایف'}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-indigo-600" />
-              سرویس دوره‌ای / تعمیرات
+              <span className="w-2 h-2 rounded-full bg-[var(--hy-primary)]" />
+              {isEn ? 'Services & Repairs' : 'سرویس دوره‌ای / تعمیرات'}
             </span>
           </div>
 
@@ -591,7 +617,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                 key={w}
                 className={`py-1.5 px-0.5 rounded-lg truncate border ${
                   idx === 6
-                    ? 'text-rose-600 bg-rose-50/80 border-rose-200/80'
+                    ? 'hy-badge-danger'
                     : 'bg-[var(--hy-surface-muted)] border-[var(--hy-border)]'
                 }`}
               >
@@ -640,7 +666,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                         isToday
                           ? 'hy-btn-primary'
                           : isFriday
-                            ? 'text-rose-500'
+                            ? 'text-[var(--hy-danger)]'
                             : 'text-[var(--hy-text)]'
                       }`}
                     >
@@ -650,7 +676,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                       {dayNotes.length > 0 && (
                         <span
                           title={`${toPersianDigits(dayNotes.length)} یادداشت`}
-                          className="inline-flex items-center text-[9px] font-bold px-1 py-0.5 rounded bg-amber-100 text-amber-900"
+                          className="inline-flex items-center text-[9px] font-bold px-1 py-0.5 rounded hy-badge-warning"
                         >
                           <StickyNote className="w-2.5 h-2.5" />
                         </span>
@@ -668,7 +694,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                     {dayEvents.slice(0, 1).map((ev) => (
                       <div
                         key={ev.id}
-                        className={`hidden sm:flex items-center gap-1 px-1 py-0.5 rounded text-[9px] font-medium min-w-0 border ${ev.badgeClass}`}
+                        className={`hidden sm:flex items-center gap-1 px-1 py-0.5 rounded text-[9px] font-medium min-w-0 ${ev.badgeClass}`}
                         title={ev.title}
                       >
                         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ev.dotClass}`} />
@@ -691,7 +717,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${ev.dotClass}`}
                           />
                         ))}
-                        <span className="text-[9px] text-stone-500 font-medium truncate">
+                        <span className="text-[9px] text-[var(--hy-text-subtle)] font-medium truncate">
                           +{toPersianDigits(dayEvents.length - 1)}
                         </span>
                       </div>
@@ -758,10 +784,25 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
               </div>
             ) : (
               <div className="space-y-2.5 max-h-[380px] overflow-y-auto pl-0.5">
-                {selectedDayEvents.map((ev) => (
-                  <div
+                {selectedDayEvents.map((ev) => {
+                  const isCompleting =
+                    ev.category === 'task' && Boolean(completingTaskIds[ev.sourceId]);
+                  const showDone = ev.isCompleted || isCompleting;
+                  return (
+                  <motion.div
                     key={ev.id}
-                    className="p-3.5 rounded-xl bg-[var(--hy-surface)] border border-[var(--hy-border)] shadow-2xs space-y-2"
+                    layout={!prefersReducedMotion}
+                    animate={
+                      isCompleting && !prefersReducedMotion
+                        ? { scale: [1, 0.985, 1] }
+                        : undefined
+                    }
+                    transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                    className={`p-3.5 rounded-xl border shadow-2xs space-y-2 transition-colors duration-200 ${
+                      isCompleting
+                        ? 'bg-[var(--hy-success-soft)]/70 border-[var(--hy-success-border)]'
+                        : 'bg-[var(--hy-surface)] border-[var(--hy-border)]'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
@@ -781,8 +822,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                           )}
                         </div>
                         <h5
-                          className={`text-xs font-bold leading-snug ${
-                            ev.isCompleted ? 'line-through text-[var(--hy-text-subtle)]' : 'text-[var(--hy-text)]'
+                          className={`text-xs font-bold leading-snug transition-colors duration-200 ${
+                            showDone ? 'line-through text-[var(--hy-text-subtle)]' : 'text-[var(--hy-text)]'
                           }`}
                         >
                           {ev.title}
@@ -800,9 +841,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                           type="button"
                           onClick={() => onToggleUtility(ev.sourceId)}
                           className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition-colors ${
-                            ev.isCompleted
-                              ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                              : 'hy-btn-primary'
+                            ev.isCompleted ? 'hy-badge-success' : 'hy-btn-primary'
                           }`}
                         >
                           {ev.isCompleted ? 'پرداخت‌شده ✓' : 'ثبت پرداخت'}
@@ -811,14 +850,19 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
 
                       {ev.category === 'task' && (
                         ev.isCompleted ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 font-semibold">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hy-badge-success font-semibold">
                             <CheckCircle2 className="w-3 h-3" />
                             <span>انجام‌شده ✓</span>
+                          </span>
+                        ) : isCompleting ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hy-badge-success font-semibold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>تکمیل شد ✓</span>
                           </span>
                         ) : ev.canCompleteTask !== false ? (
                           <button
                             type="button"
-                            onClick={() => onToggleTask(ev.sourceId)}
+                            onClick={() => handleAnimatedCalendarTaskToggle(ev.sourceId)}
                             className="hy-btn-primary inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-semibold cursor-pointer transition-colors"
                           >
                             <CheckCircle2 className="w-3 h-3" />
@@ -833,7 +877,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                       )}
 
                       {ev.category === 'service' && (
-                        <span className="inline-flex items-center gap-1 text-indigo-600 font-medium">
+                        <span className="inline-flex items-center gap-1 text-[var(--hy-primary)] font-medium">
                           <Wrench className="w-3 h-3" />
                           <span>نیازمند بررسی/سرویس</span>
                         </span>
@@ -870,7 +914,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                           className="flex items-center gap-1 text-[var(--hy-primary)] hover:underline font-semibold cursor-pointer"
                         >
                           <span>مشاهده بخش مرتبط</span>
-                          <ArrowLeft className="w-3 h-3" />
+                          <ArrowLeft className={`w-3 h-3 ${isEn ? 'rotate-180' : ''}`} />
                         </button>
                       </div>
                     </div>
@@ -885,11 +929,11 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                               {evNotes.map((note) => (
                                 <div
                                   key={note.id}
-                                  className="px-2.5 py-1.5 rounded-lg bg-amber-50/80 border border-amber-200/80 text-[11px] text-amber-950 flex items-start justify-between gap-2"
+                                  className="px-2.5 py-1.5 rounded-lg hy-alert-warning text-[11px] flex items-start justify-between gap-2"
                                 >
                                   <div className="min-w-0">
                                     <p className="break-words leading-relaxed">{note.note}</p>
-                                    <span className="text-[10px] text-amber-800/80">
+                                    <span className="text-[10px] opacity-80">
                                       {note.authorName}
                                     </span>
                                   </div>
@@ -897,7 +941,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => onDeleteCalendarNote(note.id)}
-                                      className="p-1 text-rose-600 hover:bg-rose-100 rounded cursor-pointer shrink-0"
+                                      className="p-1 text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded cursor-pointer shrink-0"
                                       title="حذف یادداشت"
                                     >
                                       <Trash2 className="w-3 h-3" />
@@ -945,8 +989,9 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                         </>
                       );
                     })()}
-                  </div>
-                ))}
+                  </motion.div>
+                  );
+                })}
               </div>
             )}
 
@@ -954,7 +999,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
             {onAddCalendarNote && (
               <div className="pt-3 border-t border-[var(--hy-border)] space-y-2">
                 <div className="text-[11px] font-bold text-[var(--hy-text)] flex items-center gap-1.5">
-                  <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+                  <StickyNote className="w-3.5 h-3.5 text-[var(--hy-warning)]" />
                   <span>یادداشت‌های این روز ({toPersianDigits(selectedDayNotes.length)})</span>
                 </div>
 
@@ -965,17 +1010,17 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                       .map((note) => (
                         <div
                           key={note.id}
-                          className="p-2 rounded-lg bg-amber-50/80 border border-amber-200/80 text-[11px] text-amber-950 flex items-start justify-between gap-2"
+                          className="p-2 rounded-lg hy-alert-warning text-[11px] flex items-start justify-between gap-2"
                         >
                           <div className="min-w-0">
                             <p className="break-words leading-relaxed">{note.note}</p>
-                            <span className="text-[10px] text-amber-800/80">{note.authorName}</span>
+                            <span className="text-[10px] opacity-80">{note.authorName}</span>
                           </div>
                           {onDeleteCalendarNote && (
                             <button
                               type="button"
                               onClick={() => onDeleteCalendarNote(note.id)}
-                              className="p-1 text-rose-600 hover:bg-rose-100 rounded cursor-pointer shrink-0"
+                              className="p-1 text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded cursor-pointer shrink-0"
                               title="حذف یادداشت"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1026,7 +1071,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
               className="text-[var(--hy-primary)] hover:underline font-semibold cursor-pointer flex items-center gap-1"
             >
               <span>تقویم کامل یادآورها</span>
-              <ArrowLeft className="w-3 h-3" />
+              <ArrowLeft className={`w-3 h-3 ${isEn ? 'rotate-180' : ''}`} />
             </button>
           </div>
         </div>

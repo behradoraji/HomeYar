@@ -44,6 +44,11 @@ import {
   isEmbeddedIframe,
   requestBrowserNotificationPermission,
 } from '../../services/storageService';
+import {
+  defaultUserAvatarImg,
+  isImageAvatarValue,
+  resolveBundledAssetUrl,
+} from '../../utils/defaultAssets';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
@@ -51,6 +56,7 @@ interface HeaderProps {
   homes: Home[];
   onSelectHome: (homeId: string) => void;
   onOpenCreateHome: () => void;
+  onOpenJoinByInvite?: () => void;
   onOpenEditHome?: (home: Home) => void;
   activeModule: NavigationModule;
   onNavigate: (
@@ -59,6 +65,8 @@ interface HeaderProps {
   ) => void;
   unreadRemindersCount: number;
   notifications?: AppNotification[];
+  onMarkNotificationRead?: (id: string) => void;
+  onMarkAllNotificationsRead?: () => void;
   onClearNotifications?: () => void;
   onToggleMobileMenu: () => void;
   onResetData: () => void;
@@ -81,11 +89,14 @@ export const Header: React.FC<HeaderProps> = ({
   homes,
   onSelectHome,
   onOpenCreateHome,
+  onOpenJoinByInvite,
   onOpenEditHome,
   activeModule,
   onNavigate,
   unreadRemindersCount,
   notifications = [],
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   onClearNotifications,
   onToggleMobileMenu,
   isOnline = true,
@@ -139,17 +150,14 @@ export const Header: React.FC<HeaderProps> = ({
     notifBoxTab === 'sent' && sentNotifications.length > 0
       ? sentNotifications
       : incomingNotifications;
+  const unreadIncomingCount = incomingNotifications.filter((n) => !n.isRead).length;
+  const bellBadgeCount = unreadIncomingCount + unreadRemindersCount;
 
   const t = UI_TEXT[language];
   const moduleTitles = MODULE_TITLES_BY_LANG[language];
 
-  const fallbackAvatarUrl = '/src/assets/images/homeyar_user_avatar_1794470077347.jpg';
-  const resolvedAvatar = currentMemberAvatar || fallbackAvatarUrl;
-  const isEmojiAvatar =
-    Boolean(resolvedAvatar) &&
-    !resolvedAvatar.startsWith('http') &&
-    !resolvedAvatar.startsWith('/src') &&
-    !resolvedAvatar.startsWith('data:');
+  const resolvedAvatar = resolveBundledAssetUrl(currentMemberAvatar) || defaultUserAvatarImg;
+  const isEmojiAvatar = Boolean(resolvedAvatar) && !isImageAvatarValue(resolvedAvatar);
 
   const getRoleTitle = (role?: string) => {
     switch (role) {
@@ -198,16 +206,16 @@ export const Header: React.FC<HeaderProps> = ({
     }
   };
 
-  const popoverAlignClass = isEn ? 'right-0' : 'left-0';
+  const popoverAlignClass = isEn ? 'sm:right-0' : 'sm:left-0';
 
   return (
     <header className="hy-header sticky top-0 z-40 backdrop-blur-md border-b">
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3">
+      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2 sm:py-2.5">
         {/* Zone 1: Mobile toggle + Breadcrumb */}
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             onClick={onToggleMobileMenu}
-            className="lg:hidden p-2 rounded-xl cursor-pointer shrink-0 transition-colors hover:bg-stone-100"
+            className="lg:hidden hy-icon-btn p-2 rounded-xl border border-transparent cursor-pointer shrink-0"
             style={{ color: 'var(--hy-text)' }}
             aria-label="Menu"
           >
@@ -236,14 +244,14 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Zone 2: Property Switcher, Notifications, Sync, Theme Quick-Switch, Assistant, Profile */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Home Switcher Dropdown */}
           <div className="relative" ref={homeMenuRef}>
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'home' ? null : 'home')}
               title={t.yourHomes}
-              className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer"
+              className="hy-hover-item flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-xl border cursor-pointer"
               style={{
                 backgroundColor: 'var(--hy-surface)',
                 borderColor: 'var(--hy-border)',
@@ -254,7 +262,7 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="text-[11px] hidden sm:inline shrink-0" style={{ color: 'var(--hy-text-muted)' }}>
                 {isEn ? 'Home:' : 'ملک:'}
               </span>
-              <span className="max-w-[110px] sm:max-w-[170px] truncate font-bold">
+              <span className="max-w-[82px] sm:max-w-[170px] truncate font-bold">
                 {currentHome?.name || t.selectHome}
               </span>
               <ChevronDown className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hy-text-subtle)' }} />
@@ -262,7 +270,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             {openMenu === 'home' && (
               <div
-                className={`hy-card absolute ${popoverAlignClass} mt-2 w-72 py-1.5 z-50 shadow-xl`}
+                className={`hy-card fixed inset-x-3 top-14 sm:inset-x-auto sm:top-auto sm:absolute ${popoverAlignClass} sm:mt-2 sm:w-72 max-h-[calc(100dvh-5.5rem)] overflow-y-auto py-1.5 z-50 shadow-xl`}
               >
                 <div className="px-3.5 py-1.5 text-[11px] font-bold" style={{ color: 'var(--hy-text-subtle)' }}>
                   {t.yourHomes}
@@ -272,7 +280,9 @@ export const Header: React.FC<HeaderProps> = ({
                   return (
                     <div
                       key={h.id}
-                      className="w-full px-3.5 py-2 text-xs flex items-center justify-between gap-2 transition-colors hover:bg-stone-100/70"
+                      className={`w-full px-3.5 py-2 text-xs flex items-center justify-between gap-2 transition-colors ${
+                        isCurrent ? '' : 'hy-hover-row'
+                      }`}
                       style={
                         isCurrent
                           ? { backgroundColor: 'var(--hy-primary-soft)', color: 'var(--hy-primary)' }
@@ -303,7 +313,7 @@ export const Header: React.FC<HeaderProps> = ({
                               onOpenEditHome(h);
                             }}
                             title={isEn ? 'Edit property' : 'اصلاح و ویرایش ملک'}
-                            className="p-1.5 rounded-lg cursor-pointer transition-colors hover:bg-stone-200/60"
+                            className="hy-icon-btn p-1.5 rounded-lg border border-transparent cursor-pointer"
                             style={{ color: 'var(--hy-text-muted)' }}
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -317,18 +327,33 @@ export const Header: React.FC<HeaderProps> = ({
                   );
                 })}
 
-                <div className="pt-1.5 mt-1 border-t px-2" style={{ borderColor: 'var(--hy-border)' }}>
+                <div className="pt-1.5 mt-1 border-t px-2 space-y-1" style={{ borderColor: 'var(--hy-border)' }}>
                   <button
+                    type="button"
                     onClick={() => {
                       setOpenMenu(null);
                       onOpenCreateHome();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer hover:bg-stone-100/70"
+                    className="hy-hover-row w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold rounded-xl cursor-pointer"
                     style={{ color: 'var(--hy-primary)' }}
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{t.createNewHome}</span>
                   </button>
+                  {onOpenJoinByInvite && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onOpenJoinByInvite();
+                      }}
+                      className="hy-hover-row w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold rounded-xl cursor-pointer"
+                      style={{ color: 'var(--hy-text)' }}
+                    >
+                      <Link2 className="w-3.5 h-3.5" style={{ color: 'var(--hy-primary)' }} />
+                      <span>{isEn ? 'Join Home via Invite Code' : 'پیوستن به خانه با کد دعوت'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -358,7 +383,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={() => setOpenMenu(openMenu === 'notif' ? null : 'notif')}
               title={t.notificationsTitle}
-              className="relative p-2 rounded-xl border transition-colors cursor-pointer hover:bg-stone-100/70"
+              className="hy-hover-item relative p-2 rounded-xl border cursor-pointer"
               style={{
                 backgroundColor: 'var(--hy-surface)',
                 borderColor: 'var(--hy-border)',
@@ -366,7 +391,7 @@ export const Header: React.FC<HeaderProps> = ({
               }}
             >
               <Bell className="w-4 h-4" />
-              {(unreadRemindersCount > 0 || incomingNotifications.length > 0) && (
+              {bellBadgeCount > 0 && (
                 <span
                   className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 text-[10px] font-bold rounded-full flex items-center justify-center tabular-nums shadow-xs"
                   style={{
@@ -374,17 +399,17 @@ export const Header: React.FC<HeaderProps> = ({
                     color: 'var(--hy-primary-contrast)',
                   }}
                 >
-                  {toPersianDigits(unreadRemindersCount + incomingNotifications.length, language)}
+                  {toPersianDigits(bellBadgeCount, language)}
                 </span>
               )}
             </button>
 
             {openMenu === 'notif' && (
               <div
-                className={`hy-card absolute ${popoverAlignClass} mt-2 w-80 sm:w-96 py-3 px-3.5 z-50 space-y-3 shadow-xl`}
+                className={`hy-card fixed inset-x-3 top-14 sm:inset-x-auto sm:top-auto sm:absolute ${popoverAlignClass} sm:mt-2 sm:w-96 max-h-[calc(100dvh-5.5rem)] overflow-y-auto py-3 px-3.5 z-50 space-y-3 shadow-xl`}
               >
                 <div
-                  className="flex items-center justify-between pb-2 border-b"
+                  className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b"
                   style={{ borderColor: 'var(--hy-border)' }}
                 >
                   <div className="flex items-center gap-2">
@@ -392,8 +417,24 @@ export const Header: React.FC<HeaderProps> = ({
                     <span className="text-xs font-bold" style={{ color: 'var(--hy-text)' }}>
                       {t.notificationsTitle}
                     </span>
+                    {unreadIncomingCount > 0 && (
+                      <span className="text-[10px] font-semibold tabular-nums" style={{ color: 'var(--hy-primary)' }}>
+                        · {isEn ? `${unreadIncomingCount} unread` : `${toPersianDigits(unreadIncomingCount)} خوانده‌نشده`}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
+                    {unreadIncomingCount > 0 && onMarkAllNotificationsRead && (
+                      <button
+                        type="button"
+                        onClick={onMarkAllNotificationsRead}
+                        className="text-[11px] font-semibold hover:underline flex items-center gap-1 cursor-pointer"
+                        style={{ color: 'var(--hy-primary)' }}
+                      >
+                        <CheckCheck className="w-3 h-3" />
+                        <span>{isEn ? 'Mark read' : 'خوانده شد'}</span>
+                      </button>
+                    )}
                     {typeof window !== 'undefined' &&
                       'Notification' in window &&
                       notifPermission !== 'granted' && (
@@ -407,8 +448,9 @@ export const Header: React.FC<HeaderProps> = ({
                       )}
                     {notifications.length > 0 && onClearNotifications && (
                       <button
+                        type="button"
                         onClick={onClearNotifications}
-                        className="text-[11px] text-rose-600 hover:underline flex items-center gap-1 cursor-pointer"
+                        className="text-[11px] text-[var(--hy-danger-text)] hover:underline flex items-center gap-1 cursor-pointer"
                         title={t.clearNotifications}
                       >
                         <Trash2 className="w-3 h-3" />
@@ -420,10 +462,8 @@ export const Header: React.FC<HeaderProps> = ({
 
                 {notifPermMessage && (
                   <div
-                    className={`p-2.5 rounded-xl border text-[11px] space-y-2 leading-relaxed ${
-                      notifPermission === 'granted'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                        : 'bg-amber-50 border-amber-200 text-amber-950'
+                    className={`p-2.5 rounded-xl text-[11px] space-y-2 leading-relaxed ${
+                      notifPermission === 'granted' ? 'hy-alert-success' : 'hy-alert-warning'
                     }`}
                   >
                     <p>{notifPermMessage}</p>
@@ -503,7 +543,10 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 )}
 
-                <div className="max-h-64 overflow-y-auto space-y-2 text-xs divide-y divide-stone-200/70">
+                <div
+                  className="max-h-64 overflow-y-auto space-y-2 text-xs divide-y"
+                  style={{ borderColor: 'var(--hy-border)' }}
+                >
                   {displayedNotifications.length === 0 && (notifBoxTab === 'sent' || unreadRemindersCount === 0) ? (
                     <div className="py-6 text-center text-xs" style={{ color: 'var(--hy-text-subtle)' }}>
                       {t.noNotifications}
@@ -514,10 +557,10 @@ export const Header: React.FC<HeaderProps> = ({
                       const isAssigned = notif.type === 'task_assigned';
                       const isShoppingList = notif.type === 'shopping_list';
                       const iconBg = isAlert
-                        ? 'bg-rose-100 text-rose-700'
+                        ? 'hy-badge-danger'
                         : isAssigned || isShoppingList
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-emerald-100 text-emerald-700';
+                          ? 'hy-badge-warning'
+                          : 'hy-badge-success';
 
                       const resolvedTargetModule: NavigationModule | null =
                         notif.targetModule ||
@@ -539,6 +582,9 @@ export const Header: React.FC<HeaderProps> = ({
                         <div
                           key={notif.id}
                           onClick={() => {
+                            if (!notif.isRead) {
+                              onMarkNotificationRead?.(notif.id);
+                            }
                             if (resolvedTargetModule) {
                               setOpenMenu(null);
                               onNavigate(resolvedTargetModule, {
@@ -547,8 +593,10 @@ export const Header: React.FC<HeaderProps> = ({
                               });
                             }
                           }}
-                          className={`pt-2 first:pt-0 ${
-                            resolvedTargetModule ? 'cursor-pointer hover:opacity-90' : ''
+                          className={`pt-2 first:pt-0 rounded-lg transition-colors px-1.5 -mx-1.5 py-1.5 cursor-pointer ${
+                            !notif.isRead
+                              ? 'bg-[var(--hy-primary-soft)]/45 hover:bg-[var(--hy-primary-soft)]/65'
+                              : 'hy-hover-row opacity-85'
                           }`}
                         >
                           <div className="flex items-start gap-2.5">
@@ -565,10 +613,13 @@ export const Header: React.FC<HeaderProps> = ({
                             </span>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-[11px] truncate" style={{ color: 'var(--hy-text)' }}>
+                                <span
+                                  className={`text-[11px] truncate ${!notif.isRead ? 'font-bold' : 'font-medium'}`}
+                                  style={{ color: 'var(--hy-text)' }}
+                                >
                                   {notif.title}
                                 </span>
-                                <span className="text-[10px] font-mono shrink-0" style={{ color: 'var(--hy-text-subtle)' }}>
+                                <span className="text-[10px] font-mono tabular-nums shrink-0" style={{ color: 'var(--hy-text-subtle)' }}>
                                   {notif.timestamp}
                                 </span>
                               </div>
@@ -630,8 +681,8 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={onOpenSyncModal}
               title={t.syncBtn}
-              className={`relative flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
-                !isOnline ? 'bg-amber-100 text-amber-900 border-amber-300' : ''
+              className={`hy-hover-item relative flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-xl border cursor-pointer whitespace-nowrap ${
+                !isOnline ? 'hy-alert-warning' : ''
               }`}
               style={
                 isOnline
@@ -644,7 +695,7 @@ export const Header: React.FC<HeaderProps> = ({
               }
             >
               {!isOnline ? (
-                <WifiOff className="w-3.5 h-3.5 text-amber-800" />
+                <WifiOff className="w-3.5 h-3.5" />
               ) : (
                 <RefreshCw className="w-3.5 h-3.5" />
               )}
@@ -665,13 +716,13 @@ export const Header: React.FC<HeaderProps> = ({
 
           <PWAInstallButton />
 
-          {/* Smart Assistant Quick Button */}
+          {/* Smart Assistant Quick Button (tablet+ desktop; mobile accesses via bottom bar / dashboard) */}
           <button
             onClick={() => onNavigate('assistant')}
-            className="hy-btn-soft flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl cursor-pointer whitespace-nowrap"
+            className="hy-btn-soft hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t.smartAssistantBtn}</span>
+            <span>{t.smartAssistantBtn}</span>
           </button>
 
           {/* User Profile Menu */}
@@ -683,7 +734,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'profile' ? null : 'profile')}
-              className="flex items-center gap-1.5 rounded-xl p-1 transition-colors cursor-pointer hover:bg-stone-100/70"
+              className="hy-icon-btn flex items-center gap-1.5 rounded-xl p-1 border border-transparent cursor-pointer"
               title={authSession?.name || t.activeAccount}
             >
               {isEmojiAvatar ? (
@@ -709,7 +760,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             {openMenu === 'profile' && (
               <div
-                className={`hy-card absolute ${popoverAlignClass} mt-2 w-64 py-2.5 px-3 z-50 space-y-2.5 text-xs shadow-xl`}
+                className={`hy-card fixed inset-x-3 top-14 sm:inset-x-auto sm:top-auto sm:absolute ${popoverAlignClass} sm:mt-2 sm:w-64 max-h-[calc(100dvh-5.5rem)] overflow-y-auto py-2.5 px-3 z-50 space-y-2.5 text-xs shadow-xl`}
               >
                 <div
                   className="pb-2 border-b flex items-center gap-2.5"
@@ -863,7 +914,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setOpenMenu(null);
                       onLogout();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-rose-600 hover:bg-rose-500/12 font-semibold cursor-pointer border-t pt-2 transition-colors"
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[var(--hy-danger-text)] hover:bg-[var(--hy-danger-soft)] font-semibold cursor-pointer border-t pt-2 transition-colors"
                     style={{ borderColor: 'var(--hy-border)' }}
                   >
                     <LogOut className="w-3.5 h-3.5" />

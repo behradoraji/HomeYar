@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 
 interface ModalProps {
   isOpen: boolean;
@@ -9,6 +9,7 @@ interface ModalProps {
   description?: string;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+  zIndexClass?: string;
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -18,37 +19,49 @@ export const Modal: React.FC<ModalProps> = ({
   description,
   children,
   maxWidth = 'lg',
+  zIndexClass = 'z-50',
 }) => {
+  const prefersReducedMotion = useReducedMotion();
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      const openModals = document.querySelectorAll('[data-hy-modal="true"]');
+      const topModal = openModals.length > 0 ? openModals[openModals.length - 1] : null;
+      if (topModal && dialogRef.current && topModal !== dialogRef.current) {
+        return;
+      }
+      onClose();
     };
     if (isOpen) {
       document.body.style.overflow = 'hidden';
       window.addEventListener('keydown', handleKeyDown);
     }
     return () => {
-      document.body.style.overflow = 'unset';
       window.removeEventListener('keydown', handleKeyDown);
+      if (document.querySelectorAll('[data-hy-modal="true"]').length <= 1) {
+        document.body.style.overflow = 'unset';
+      }
     };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const maxWidthClasses = {
-    sm: 'max-w-sm',
-    md: 'max-w-md',
-    lg: 'max-w-lg',
-    xl: 'max-w-xl',
-    '2xl': 'max-w-2xl',
+    sm: 'sm:max-w-sm',
+    md: 'sm:max-w-md',
+    lg: 'sm:max-w-lg',
+    xl: 'sm:max-w-xl',
+    '2xl': 'sm:max-w-2xl',
   }[maxWidth];
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={prefersReducedMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-xs"
+      transition={{ duration: prefersReducedMotion ? 0 : 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className={`fixed inset-0 ${zIndexClass} flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-xs`}
     >
       <div
         className="fixed inset-0"
@@ -56,35 +69,49 @@ export const Modal: React.FC<ModalProps> = ({
         aria-hidden="true"
       />
       <motion.div
+        ref={dialogRef}
+        data-hy-modal="true"
         role="dialog"
         aria-modal="true"
-        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.98, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-        className={`relative w-full ${maxWidthClasses} rounded-2xl shadow-2xl border overflow-hidden flex flex-col max-h-[90vh] z-10`}
+        transition={{ duration: prefersReducedMotion ? 0 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+        className={`relative w-full ${maxWidthClasses} rounded-t-3xl sm:rounded-2xl shadow-2xl border overflow-hidden flex flex-col max-h-[90dvh] z-10`}
         style={{
           backgroundColor: 'var(--hy-surface-elevated)',
           borderColor: 'var(--hy-border-strong)',
         }}
       >
+        {/* Subtle Mobile Sheet Grip Indicator */}
+        <div
+          className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0"
+          style={{ backgroundColor: 'var(--hy-surface-muted)' }}
+          aria-hidden="true"
+        >
+          <span
+            className="w-10 h-1 rounded-full opacity-60"
+            style={{ backgroundColor: 'var(--hy-border-strong)' }}
+          />
+        </div>
+
         {/* Header */}
         <div
-          className="flex items-center justify-between px-6 py-4 border-b"
+          className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 sm:py-3.5 border-b"
           style={{
             borderColor: 'var(--hy-border)',
             backgroundColor: 'var(--hy-surface-muted)',
           }}
         >
-          <div>
-            <h3 className="text-base font-bold" style={{ color: 'var(--hy-text)' }}>{title}</h3>
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold truncate" style={{ color: 'var(--hy-text)' }}>{title}</h3>
             {description && (
-              <p className="text-xs mt-0.5" style={{ color: 'var(--hy-text-muted)' }}>{description}</p>
+              <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--hy-text-muted)' }}>{description}</p>
             )}
           </div>
           <button
             onClick={onClose}
             type="button"
-            className="p-1.5 rounded-lg transition-colors cursor-pointer hover:bg-stone-200/50"
+            className="hy-icon-btn p-2 sm:p-1.5 rounded-lg cursor-pointer shrink-0"
             style={{ color: 'var(--hy-text-muted)' }}
             aria-label="بستن پنجره"
           >
@@ -93,7 +120,10 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-6 overflow-y-auto grow space-y-4 text-sm" style={{ color: 'var(--hy-text)' }}>
+        <div
+          className="p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 overflow-y-auto grow space-y-4 text-sm"
+          style={{ color: 'var(--hy-text)' }}
+        >
           {children}
         </div>
       </motion.div>

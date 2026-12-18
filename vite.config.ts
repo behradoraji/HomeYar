@@ -25,8 +25,8 @@ export default defineConfig(({command}) => {
           name: 'خانه‌یار - سامانه جامع مدیریت خانه و خانواده',
           short_name: 'خانه‌یار',
           description: 'مدیریت اموال، تعمیرات، مالی، قبوض، خرید، یادآورها و خانواده با پشتیبانی آفلاین.',
-          theme_color: '#3F624D',
-          background_color: '#F6F3EB',
+          theme_color: '#0A101F',
+          background_color: '#0A101F',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -58,6 +58,7 @@ export default defineConfig(({command}) => {
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           globPatterns: isServe ? [] : ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
           navigateFallback: isServe ? undefined : '/index.html',
+          navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
               urlPattern: ({request}) => request.mode === 'navigate',
@@ -148,7 +149,25 @@ export default defineConfig(({command}) => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom')) return 'vendor-react';
+            if (id.includes('@firebase/firestore') || id.includes('firebase/firestore')) {
+              return 'vendor-firestore';
+            }
+            if (id.includes('firebase') || id.includes('@firebase')) return 'vendor-firebase-auth';
+            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';
+            return undefined;
+          },
+        },
       },
     },
     server: {

@@ -27,11 +27,16 @@ export const resolveCurrentUserMember = (
 ): FamilyMember | undefined => {
   if (authSession) {
     const normSessionName = normalizeMemberName(authSession.name);
+    const normUsername = normalizeAuthStr(authSession.username);
     const normIdentifier = normalizeAuthStr(authSession.identifier);
 
     const exactMatch = familyMembers.find((m) => {
-      const mExt = m as FamilyMember & { uid?: string; userId?: string };
+      const mExt = m as FamilyMember & { uid?: string; userId?: string; username?: string };
       if (authSession.userId && (mExt.uid === authSession.userId || mExt.userId === authSession.userId)) {
+        return true;
+      }
+      const mUsername = normalizeAuthStr(mExt.username);
+      if (mUsername && ((normUsername && mUsername === normUsername) || (normIdentifier && mUsername === normIdentifier))) {
         return true;
       }
       if (normSessionName && normalizeMemberName(m.name) === normSessionName) return true;

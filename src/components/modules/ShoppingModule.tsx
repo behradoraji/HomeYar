@@ -19,6 +19,7 @@ import {
   getCategoryColorsByHome,
   setCategoryColor,
 } from '../../services/storageService';
+import { callAuthenticatedAiEndpoint } from '../../services/aiApiService';
 import { formatCurrency, toPersianDigits } from '../../utils/formatters';
 import { getTodayPersian } from '../../utils/persianDate';
 import {
@@ -55,6 +56,7 @@ import { Modal } from '../common/Modal';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { CurrencyInput } from '../common/CurrencyInput';
 import { PersianDatePicker } from '../common/PersianDatePicker';
+import { CameraCaptureModal } from '../common/CameraCaptureModal';
 
 interface ShoppingModuleProps {
   homeId: string;
@@ -284,8 +286,8 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
   const [scanAddToInventory, setScanAddToInventory] = useState(true);
   const [scanRecordExpense, setScanRecordExpense] = useState(true);
   const [scanWarehouseId, setScanWarehouseId] = useState<string>(warehouses[0]?.id || '');
+  const [isScanCameraOpen, setIsScanCameraOpen] = useState(false);
   const scanFileInputRef = useRef<HTMLInputElement>(null);
-  const scanCameraInputRef = useRef<HTMLInputElement>(null);
 
   // Multi-item Shopping Batch Row Interface
   interface BatchShoppingRow {
@@ -774,33 +776,47 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
     setIsScanModalOpen(true);
   };
 
+  const inFlightScanRef = useRef(false);
+
   const runScanAnalysis = async (imageUrl: string, rawTxt: string) => {
+    if (inFlightScanRef.current) return;
     if (!imageUrl && !rawTxt.trim()) {
       setScanError('لطفاً تصویر فاکتور/لیست را انتخاب کنید یا متن اقلام خریداری‌شده را بنویسید.');
       return;
     }
 
+    inFlightScanRef.current = true;
     setIsScanning(true);
     setScanError(null);
     setScanInfoNote(null);
     setScanUnreadableRows([]);
 
     try {
-      const response = await fetch('/api/shopping/scan-receipt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageDataUrl: imageUrl || undefined,
-          rawText: rawTxt.trim() || undefined,
-          pendingItems: pendingShopping.map((p) => ({ id: p.id, title: p.title })),
-        }),
+      const apiRes = await callAuthenticatedAiEndpoint('/api/shopping/scan-receipt', {
+        homeId,
+        imageDataUrl: imageUrl || undefined,
+        rawText: rawTxt.trim() || undefined,
+        pendingItems: pendingShopping.map((p) => ({ id: p.id, title: p.title })),
       });
 
-      if (!response.ok) {
-        throw new Error('Server scan failed');
+      if (!apiRes.ok) {
+        if (apiRes.status === 401 || apiRes.status === 403 || apiRes.status === 429) {
+          setScanError(
+            apiRes.error ||
+              'در حال حاضر امکان استفاده از اسکنر هوشمند برای این خانه برقرار نیست.'
+          );
+          if (rawTxt.trim()) {
+            const local = parseLocalTextFallback(rawTxt);
+            setScannedRows(local.rows);
+            setScanUnreadableRows(local.unreadable);
+            setScanInfoNote('اقلام به‌صورت آفلاین از متن استخراج شدند (بدون ارسال به هوش مصنوعی).');
+          }
+          return;
+        }
+        throw new Error(apiRes.error || 'Server scan failed');
       }
 
-      const data = await response.json();
+      const data = apiRes.data;
       if (data.storeName) setScanStoreName(data.storeName);
       if (data.purchaseDate) setScanPurchaseDate(data.purchaseDate);
       if (data.note) setScanInfoNote(data.note);
@@ -883,6 +899,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
         );
       }
     } finally {
+      inFlightScanRef.current = false;
       setIsScanning(false);
     }
   };
@@ -1212,7 +1229,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
             <button
               type="button"
               onClick={() => setIsCategoryColorModalOpen(true)}
-              className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer"
+              className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
             >
               <Palette className="w-3.5 h-3.5" />
               <span>رنگ‌بندی دسته‌ها</span>
@@ -1226,14 +1243,14 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsWarehouseManagerOpen(true)}
-                    className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer"
+                    className="hy-btn-soft flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Boxes className="w-3.5 h-3.5" />
-                    <span>مدیریت انبارها ({toPersianDigits(warehouses.length)})</span>
+                    <span className="tabular-nums">مدیریت انبارها ({toPersianDigits(warehouses.length)})</span>
                   </button>
                   <button
                     onClick={handleOpenAddInventory}
-                    className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+                    className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                     <span>ثبت کالا در انبار</span>
@@ -1246,7 +1263,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               <button
                 type="button"
                 onClick={() => openSendListModal()}
-                className="hy-btn-soft flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer"
+                className="hy-btn-soft flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>ارسال لیست (نوتیف / پیام‌رسان)</span>
@@ -1259,14 +1276,14 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               <button
                 type="button"
                 onClick={handleOpenScanModal}
-                className="hy-btn-soft flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer"
+                className="hy-btn-soft flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ScanLine className="w-4 h-4" />
                 <span>اسکن لیست خرید</span>
               </button>
               <button
                 onClick={handleOpenAddShopping}
-                className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+                className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>ساخت لیست / افزودن کالا</span>
@@ -1277,49 +1294,35 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto border-b pb-1 text-xs font-semibold" style={{ borderColor: 'var(--hy-border)' }}>
+      <div className="hy-segmented flex items-center gap-1 overflow-x-auto max-w-full">
         <button
           onClick={() => setActiveTab('shopping')}
-          className={`px-4 py-2 border-b-2 transition-all cursor-pointer shrink-0 ${
-            activeTab === 'shopping'
-              ? 'font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+          className={`hy-segmented-btn cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+            activeTab === 'shopping' ? 'hy-segmented-btn-active' : ''
           }`}
-          style={
-            activeTab === 'shopping'
-              ? { borderColor: 'var(--hy-primary)', color: 'var(--hy-primary)' }
-              : undefined
-          }
         >
           لیست خریدهای مشترک ({toPersianDigits(pendingShopping.length)} در صف خرید)
         </button>
         <button
           onClick={() => setActiveTab('purchased_archive')}
-          className={`flex items-center gap-1.5 px-4 py-2 border-b-2 transition-all cursor-pointer shrink-0 ${
+          className={`hy-segmented-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
             activeTab === 'purchased_archive'
-              ? 'border-emerald-700 text-emerald-700 font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+              ? 'hy-segmented-btn-active text-[var(--hy-success-text)]'
+              : ''
           }`}
         >
-          <Archive className="w-3.5 h-3.5" />
+          <Archive className="w-3.5 h-3.5 shrink-0" />
           <span>خریدهای انجام‌شده (آرشیو) ({toPersianDigits(purchasedShopping.length)})</span>
         </button>
         <button
           onClick={() => setActiveTab('inventory')}
-          className={`px-4 py-2 border-b-2 transition-all cursor-pointer shrink-0 ${
-            activeTab === 'inventory'
-              ? 'font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+          className={`hy-segmented-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+            activeTab === 'inventory' ? 'hy-segmented-btn-active' : ''
           }`}
-          style={
-            activeTab === 'inventory'
-              ? { borderColor: 'var(--hy-primary)', color: 'var(--hy-primary)' }
-              : undefined
-          }
         >
-          موجودی و انبارک خانه ({toPersianDigits(inventoryItems.length)} قلم کالا)
+          <span>موجودی و انبارک خانه ({toPersianDigits(inventoryItems.length)} قلم کالا)</span>
           {lowStockCount > 0 && (
-            <span className="mr-2 text-[10px] bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded-full font-bold">
+            <span className="hy-badge-danger px-2 py-0.5 text-[10px] rounded-full font-bold tabular-nums">
               {toPersianDigits(lowStockCount)} رو به اتمام
             </span>
           )}
@@ -1392,7 +1395,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedSendItemIds([])}
-                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-stone-500 hover:text-stone-800 hover:bg-stone-100 cursor-pointer transition-colors"
+                    className="hy-icon-btn px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] hover:bg-[var(--hy-surface-muted)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   >
                     لغو انتخاب ({toPersianDigits(selectedSendItemIds.length)})
                   </button>
@@ -1426,7 +1429,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           : 'لیست خرید خانه',
                     });
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-semibold cursor-pointer transition-colors"
+                  className="hy-btn-soft flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>
@@ -1443,10 +1446,10 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
 
           <div className="space-y-2.5">
             {visibleShoppingItems.length === 0 ? (
-              <div className="p-12 text-center rounded-2xl bg-white border border-stone-200 shadow-xs space-y-2">
-                <ShoppingCart className="w-10 h-10 text-stone-300 mx-auto" />
-                <h3 className="text-sm font-bold text-stone-800">صف خرید فعلی خالی است</h3>
-                <p className="text-xs text-stone-400">
+              <div className="hy-card p-12 text-center rounded-2xl space-y-2">
+                <ShoppingCart className="w-10 h-10 text-[var(--hy-text-subtle)] mx-auto" />
+                <h3 className="text-sm font-bold text-[var(--hy-text)]">صف خرید فعلی خالی است</h3>
+                <p className="text-xs text-[var(--hy-text-muted)]">
                   اقلام خریداری‌شده به بخش «انبارک خانه» و «خریدهای انجام‌شده (آرشیو)» منتقل شده‌اند.
                 </p>
               </div>
@@ -1462,23 +1465,23 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   <div
                     key={item.id}
                     id={`hy-shop-${item.id}`}
-                    className={`p-4 rounded-xl border bg-white shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                    className={`hy-card hy-hover-row p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
                       highlightedShopId === item.id
-                        ? 'border-[var(--hy-primary)] ring-2 ring-[var(--hy-primary)]/40 bg-amber-50/30'
+                        ? 'border-[var(--hy-primary)] ring-2 ring-[var(--hy-primary)]/40 bg-[var(--hy-primary-soft)]'
                         : isSelectedToSend
-                          ? 'border-amber-500 ring-1 ring-amber-200'
-                          : 'border-stone-300/80 hover:border-stone-400'
+                          ? 'border-[var(--hy-primary)] ring-1 ring-[var(--hy-primary)]/30'
+                          : ''
                     }`}
                   >
                     <div className="flex items-start gap-3">
                       <button
                         type="button"
                         onClick={() => toggleSendItemSelection(item.id)}
-                        className="mt-0.5 text-stone-400 hover:text-amber-800 cursor-pointer shrink-0"
+                        className="mt-0.5 text-[var(--hy-text-subtle)] hover:text-[var(--hy-primary)] cursor-pointer shrink-0 transition-colors"
                         title="انتخاب برای ارسال لیست به کاربر یا پیام‌رسان"
                       >
                         {isSelectedToSend ? (
-                          <CheckSquare className="w-4 h-4 text-amber-800" />
+                          <CheckSquare className="w-4 h-4 text-[var(--hy-primary)]" />
                         ) : (
                           <Square className="w-4 h-4" />
                         )}
@@ -1490,28 +1493,28 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                             className="w-2 h-2 rounded-full shrink-0"
                             style={{ backgroundColor: catColor }}
                           />
-                          <h4 className="text-xs font-semibold text-stone-900">
+                          <h4 className="text-xs font-semibold text-[var(--hy-text)]">
                             {item.title}
                           </h4>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-stone-500 mt-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--hy-text-muted)] mt-1">
                           {item.listGroup && (
                             <>
-                              <span className="font-semibold text-amber-900">فهرست: {item.listGroup}</span>
+                              <span className="font-semibold text-[var(--hy-primary)]">فهرست: {item.listGroup}</span>
                               <span aria-hidden="true">·</span>
                             </>
                           )}
-                          <span>مقدار: {toPersianDigits(item.quantity)} {item.unit}</span>
+                          <span className="tabular-nums">مقدار: {toPersianDigits(item.quantity)} {item.unit}</span>
                           <span aria-hidden="true">·</span>
                           <span>دسته: {CATEGORY_LABELS[item.category] || item.category}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="text-stone-600 tabular-nums">
+                          <span className="text-[var(--hy-text-muted)] tabular-nums">
                             تاریخ ثبت: {toPersianDigits(item.createdAt || '1403/08/20')}
                           </span>
                           {item.assignedMemberName && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-semibold text-stone-700">
+                              <span className="font-semibold text-[var(--hy-text)]">
                                 خریدار: {item.assignedMemberName}
                               </span>
                             </>
@@ -1524,9 +1527,9 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => handleClickTogglePurchase(item)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg cursor-pointer transition-colors"
+                        className="hy-btn-success flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        <Check className="w-3.5 h-3.5" />
                         <span>انجام شد و ورود به انبار</span>
                       </button>
 
@@ -1543,7 +1546,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                             listTitle: item.listGroup || 'لیست خرید خانه',
                           })
                         }
-                        className="p-1.5 text-stone-400 hover:text-amber-900 hover:bg-amber-50 rounded-md transition-colors cursor-pointer"
+                        className="hy-icon-btn p-1.5 text-[var(--hy-text-muted)] hover:text-[var(--hy-primary)] hover:bg-[var(--hy-primary-soft)] rounded-md transition-colors cursor-pointer"
                         title="ارسال برای کاربر (نوتیف / پیام‌رسان)"
                       >
                         <Send className="w-3.5 h-3.5" />
@@ -1554,7 +1557,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenEditShopping(item)}
-                            className="p-1.5 text-stone-400 hover:text-stone-900 hover:bg-stone-100 rounded-md transition-colors cursor-pointer"
+                            className="hy-icon-btn p-1.5 text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] hover:bg-[var(--hy-surface-muted)] rounded-md transition-colors cursor-pointer"
                             title="اصلاح کالا، تاریخ یا قیمت"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -1563,7 +1566,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => setItemToDelete({ id: item.id, title: item.title, type: 'shop' })}
-                            className="p-1.5 text-stone-300 hover:text-rose-600 rounded-md transition-colors cursor-pointer"
+                            className="hy-icon-btn p-1.5 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-md transition-colors cursor-pointer"
                             title="حذف"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1581,10 +1584,10 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
         /* Purchased Archive Tab */
         <div className="space-y-4">
           {purchasedShopping.length === 0 ? (
-            <div className="p-12 text-center rounded-2xl bg-white border border-stone-200 shadow-xs space-y-2">
-              <Archive className="w-10 h-10 text-stone-300 mx-auto" />
-              <h3 className="text-sm font-bold text-stone-800">آرشیو خریدها هنوز خالی است</h3>
-              <p className="text-xs text-stone-400">
+            <div className="hy-card p-12 text-center rounded-2xl space-y-2">
+              <Archive className="w-10 h-10 text-[var(--hy-text-subtle)] mx-auto" />
+              <h3 className="text-sm font-bold text-[var(--hy-text)]">آرشیو خریدها هنوز خالی است</h3>
+              <p className="text-xs text-[var(--hy-text-muted)]">
                 اقلامی که خریدشان تایید شود، در این بخش بایگانی شده و به انبارک افزوده می‌شوند.
               </p>
             </div>
@@ -1601,10 +1604,10 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   <div
                     key={item.id}
                     id={`hy-shop-${item.id}`}
-                    className={`p-4 rounded-xl border bg-emerald-50/15 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                    className={`hy-card hy-hover-row p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
                       highlightedShopId === item.id
-                        ? 'border-[var(--hy-primary)] ring-2 ring-[var(--hy-primary)]/40'
-                        : 'border-emerald-200'
+                        ? 'border-[var(--hy-primary)] ring-2 ring-[var(--hy-primary)]/40 bg-[var(--hy-primary-soft)]'
+                        : 'border-[var(--hy-success-border)] bg-[var(--hy-success-soft)]/50'
                     }`}
                   >
                     <div>
@@ -1613,19 +1616,19 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: catColor }}
                         />
-                        <h4 className="text-xs font-bold text-stone-800">{item.title}</h4>
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                        <h4 className="text-xs font-bold text-[var(--hy-text)]">{item.title}</h4>
+                        <span className="hy-badge-success text-[10px] px-2 py-0.5 rounded-md font-bold whitespace-nowrap shrink-0">
                           خریداری شده ✓
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-stone-500 mt-1">
-                        <span>مقدار: {toPersianDigits(item.quantity)} {item.unit}</span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--hy-text-muted)] mt-1">
+                        <span className="tabular-nums">مقدار: {toPersianDigits(item.quantity)} {item.unit}</span>
                         <span aria-hidden="true">·</span>
                         <span>دسته: {CATEGORY_LABELS[item.category] || item.category}</span>
                         {item.assignedMemberName && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="font-semibold text-stone-700">
+                            <span className="font-semibold text-[var(--hy-text)]">
                               خریدار: {item.assignedMemberName}
                             </span>
                           </>
@@ -1633,7 +1636,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         {item.purchasedAt && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-emerald-700 font-medium tabular-nums">
+                            <span className="text-[var(--hy-success-text)] font-medium tabular-nums">
                               تاریخ خرید: {toPersianDigits(item.purchasedAt)}
                             </span>
                           </>
@@ -1646,13 +1649,13 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         <button
                           type="button"
                           onClick={() => handleOpenEditShopping(item)}
-                          className="font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg text-xs tabular-nums cursor-pointer hover:bg-emerald-100 transition-colors"
+                          className="hy-btn-success font-bold px-2.5 py-1 rounded-lg text-xs tabular-nums cursor-pointer whitespace-nowrap shrink-0"
                           title="ثبت یا اصلاح قیمت خرید"
                         >
                           {displayPrice > 0 ? formatCurrency(displayPrice) : 'ثبت قیمت خرید'}
                         </button>
                       ) : (
-                        <span className="font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg text-xs tabular-nums">
+                        <span className="hy-badge-success font-bold px-2.5 py-1 rounded-lg text-xs tabular-nums whitespace-nowrap shrink-0">
                           {displayPrice > 0 ? formatCurrency(displayPrice) : 'ثبت‌نشده'}
                         </span>
                       )}
@@ -1662,7 +1665,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => handleClickTogglePurchase(item)}
-                            className="px-2.5 py-1 text-[11px] font-medium text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 rounded-lg cursor-pointer transition-colors"
+                            className="px-2.5 py-1 text-[11px] font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0"
                             title="بازگشت به صف خرید"
                           >
                             بازگشت به صف
@@ -1672,7 +1675,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                             onClick={() =>
                               setItemToDelete({ id: item.id, title: item.title, type: 'shop' })
                             }
-                            className="p-1.5 text-stone-400 hover:text-rose-600 rounded-md cursor-pointer"
+                            className="hy-icon-btn p-1.5 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-md cursor-pointer"
                             title="حذف از آرشیو"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1690,7 +1693,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
         /* Inventory & Multiple Warehouses Tab */
         <div className="space-y-4">
           {inventoryAddedToast && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900">
+            <div className="hy-alert-success p-3 rounded-xl text-xs font-semibold">
               {inventoryAddedToast}
             </div>
           )}
@@ -1702,7 +1705,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 <button
                   type="button"
                   onClick={toggleSelectAllVisibleInventory}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     allVisibleInventorySelected
                       ? 'hy-btn-primary border-transparent'
                       : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text)] border-[var(--hy-border)]'
@@ -1720,7 +1723,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedWarehouseFilter('all')}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
                   selectedWarehouseFilter === 'all'
                     ? 'hy-btn-primary'
                     : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
@@ -1739,7 +1742,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                     key={wh.id}
                     type="button"
                     onClick={() => setSelectedWarehouseFilter(wh.id)}
-                    className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
                       selectedWarehouseFilter === wh.id
                         ? 'hy-btn-primary'
                         : 'bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
@@ -1756,7 +1759,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 <button
                   type="button"
                   onClick={handleAddSelectedInventoryToShopping}
-                  className="hy-btn-primary flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold cursor-pointer"
+                  className="hy-btn-primary flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <ShoppingCart className="w-3.5 h-3.5" />
                   <span>
@@ -1769,7 +1772,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsWarehouseManagerOpen(true)}
-                  className="text-amber-800 hover:text-amber-950 font-semibold px-2 py-1 cursor-pointer"
+                  className="text-[var(--hy-primary)] hover:underline font-semibold px-2 py-1 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   + تعریف انبار جدید
                 </button>
@@ -1778,7 +1781,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
           </div>
 
           {visibleInventoryItems.length === 0 ? (
-            <div className="p-10 text-center rounded-2xl bg-white border border-stone-200 text-xs text-stone-400">
+            <div className="hy-card p-10 text-center rounded-2xl text-xs text-[var(--hy-text-muted)]">
               در این انبار هنوز کالایی ثبت نشده است.
             </div>
           ) : (
@@ -1790,12 +1793,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 return (
                   <div
                     key={inv.id}
-                    className={`p-4 rounded-2xl border bg-white shadow-xs space-y-3 flex flex-col justify-between transition-all ${
+                    className={`hy-card p-4 rounded-2xl space-y-3 flex flex-col justify-between transition-all ${
                       isInvSelected
-                        ? 'border-amber-500 ring-1 ring-amber-200'
+                        ? 'border-[var(--hy-primary)] ring-1 ring-[var(--hy-primary)]/30'
                         : inv.isLowStock
-                          ? 'border-amber-300 bg-amber-50/20'
-                          : 'border-stone-200'
+                          ? 'border-[var(--hy-warning-border)] bg-[var(--hy-warning-soft)]/40'
+                          : ''
                     }`}
                   >
                     <div className="space-y-1.5">
@@ -1810,56 +1813,56 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                   : [...prev, inv.id]
                               )
                             }
-                            className="text-stone-400 hover:text-amber-800 cursor-pointer shrink-0"
+                            className="text-[var(--hy-text-subtle)] hover:text-[var(--hy-primary)] cursor-pointer shrink-0 transition-colors"
                             title="انتخاب کالا"
                           >
                             {isInvSelected ? (
-                              <CheckSquare className="w-4 h-4 text-amber-800" />
+                              <CheckSquare className="w-4 h-4 text-[var(--hy-primary)]" />
                             ) : (
                               <Square className="w-4 h-4" />
                             )}
                           </button>
-                          <span className="text-[11px] text-stone-400 truncate">{inv.category}</span>
+                          <span className="text-[11px] text-[var(--hy-text-muted)] truncate">{inv.category}</span>
                         </div>
                         {inv.isLowStock && (
-                          <span className="flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md shrink-0">
+                          <span className="hy-badge-danger flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap">
                             <AlertTriangle className="w-3 h-3" />
                             نیاز به خرید مجدد
                           </span>
                         )}
                       </div>
 
-                      <h3 className="text-sm font-bold text-stone-900">{inv.title}</h3>
-                      <div className="text-xs text-stone-500">
-                        انبار / محل نگهداری: <span className="font-semibold text-stone-700">{whName}</span>
+                      <h3 className="text-sm font-bold text-[var(--hy-text)]">{inv.title}</h3>
+                      <div className="text-xs text-[var(--hy-text-muted)]">
+                        انبار / محل نگهداری: <span className="font-semibold text-[var(--hy-text)]">{whName}</span>
                       </div>
                       {inv.buyerMemberName && (
-                        <div className="text-[11px] text-stone-600">
-                          خریدار / مسئول: <span className="font-semibold text-stone-800">{inv.buyerMemberName}</span>
+                        <div className="text-[11px] text-[var(--hy-text-muted)]">
+                          خریدار / مسئول: <span className="font-semibold text-[var(--hy-text)]">{inv.buyerMemberName}</span>
                         </div>
                       )}
-                      <div className="text-[11px] text-stone-600 bg-stone-50 border border-stone-100 px-2.5 py-1.5 rounded-lg flex items-center justify-between">
+                      <div className="text-[11px] text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] px-2.5 py-1.5 rounded-lg flex items-center justify-between">
                         <span>حد هشدار خرید مجدد:</span>
-                        <span className="font-bold text-amber-900 tabular-nums">
+                        <span className="font-bold text-[var(--hy-primary)] tabular-nums">
                           کمتر از {toPersianDigits(inv.minThreshold)} {inv.unit}
                         </span>
                       </div>
                     </div>
 
                     {/* Counter controls */}
-                    <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
+                    <div className="pt-2 border-t border-[var(--hy-border)] flex items-center justify-between">
                       <div>
-                        <div className="text-[11px] text-stone-400">موجودی فعلی:</div>
-                        <div className="text-base font-bold text-stone-900 tabular-nums">
+                        <div className="text-[11px] text-[var(--hy-text-muted)]">موجودی فعلی:</div>
+                        <div className="text-base font-bold text-[var(--hy-text)] tabular-nums">
                           {toPersianDigits(inv.quantity)}{' '}
-                          <span className="text-xs font-normal text-stone-500">{inv.unit}</span>
+                          <span className="text-xs font-normal text-[var(--hy-text-muted)]">{inv.unit}</span>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={() => onUpdateInventoryQty(inv.id, -1)}
-                          className="w-7 h-7 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 flex items-center justify-center cursor-pointer transition-colors"
+                          className="hy-icon-btn w-7 h-7 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-[var(--hy-text)] flex items-center justify-center cursor-pointer transition-colors"
                           title="کاهش موجودی"
                         >
                           <Minus className="w-3.5 h-3.5" />
@@ -1875,7 +1878,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           <>
                             <button
                               onClick={() => handleOpenEditInventory(inv)}
-                              className="p-1.5 text-stone-400 hover:text-stone-900 rounded-md cursor-pointer"
+                              className="hy-icon-btn p-1.5 text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
                               title="ویرایش موجودی و حد هشدار"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
@@ -1884,7 +1887,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                               onClick={() =>
                                 setItemToDelete({ id: inv.id, title: inv.title, type: 'inv' })
                               }
-                              className="p-1.5 text-stone-300 hover:text-rose-600 rounded-md cursor-pointer"
+                              className="hy-icon-btn p-1.5 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-md cursor-pointer"
                               title="حذف"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1915,7 +1918,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
           <form onSubmit={handleSaveBatchShopping} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   نام لیست خرید (اختیاری)
                 </label>
                 <input
@@ -1925,17 +1928,17 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('batchGroup')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setBatchListGroup(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3 py-2 text-xs rounded-lg"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   خریدار مسئول
                 </label>
                 <select
                   value={batchAssignedMemberId}
                   onChange={(e) => setBatchAssignedMemberId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3 py-2 text-xs rounded-lg cursor-pointer"
                 >
                   <option value="">همه اعضا</option>
                   {familyMembers.map((m) => (
@@ -1958,11 +1961,11 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               {batchRows.map((row, index) => (
                 <div
                   key={row.rowId}
-                  className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-3"
+                  className="p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-stone-700 flex items-center gap-1.5">
-                      <ListChecks className="w-3.5 h-3.5 text-amber-800" />
+                    <span className="text-[11px] font-bold text-[var(--hy-text)] flex items-center gap-1.5">
+                      <ListChecks className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
                       <span>قلم شماره {toPersianDigits(index + 1)}</span>
                     </span>
                     {batchRows.length > 1 && (
@@ -1971,7 +1974,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         onClick={() =>
                           setBatchRows((prev) => prev.filter((r) => r.rowId !== row.rowId))
                         }
-                        className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                        className="text-[11px] text-[var(--hy-danger)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
                       >
                         حذف ردیف
                       </button>
@@ -1981,8 +1984,8 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   {/* Row 1: Product Title + Full-Width Category Dropdown */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                        نام کالا <span className="text-rose-500">*</span>
+                      <label className="block text-[11px] font-medium text-[var(--hy-text-muted)] mb-1">
+                        نام کالا <span className="text-[var(--hy-danger)]">*</span>
                       </label>
                       <input
                         type="text"
@@ -1998,11 +2001,11 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                             )
                           )
                         }
-                        className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white"
+                        className="hy-input w-full px-3 py-2 text-xs rounded-lg"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                      <label className="block text-[11px] font-medium text-[var(--hy-text-muted)] mb-1">
                         دسته‌بندی کالا
                       </label>
                       <select
@@ -2016,7 +2019,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                             )
                           )
                         }
-                        className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                        className="hy-input w-full px-3 py-2 text-xs rounded-lg cursor-pointer"
                       >
                         {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
                           <option key={k} value={k}>
@@ -2030,7 +2033,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   {/* Row 2: Quantity + Unit Dropdown (plus Custom Unit if 'سایر') */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                      <label className="block text-[11px] font-medium text-[var(--hy-text-muted)] mb-1">
                         تعداد / مقدار
                       </label>
                       <input
@@ -2048,11 +2051,11 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                             )
                           )
                         }
-                        className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white tabular-nums"
+                        className="hy-input w-full px-3 py-2 text-xs rounded-lg tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                      <label className="block text-[11px] font-medium text-[var(--hy-text-muted)] mb-1">
                         واحد اندازه‌گیری
                       </label>
                       <div className="flex items-center gap-2">
@@ -2065,7 +2068,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                               )
                             )
                           }
-                          className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                          className="hy-input w-full px-3 py-2 text-xs rounded-lg cursor-pointer"
                         >
                           {UNIT_OPTIONS.map((u) => (
                             <option key={u} value={u}>
@@ -2085,7 +2088,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                 )
                               )
                             }
-                            className="w-28 shrink-0 px-2.5 py-2 text-xs border border-stone-200 rounded-lg bg-white"
+                            className="hy-input w-28 shrink-0 px-2.5 py-2 text-xs rounded-lg"
                           />
                         )}
                       </div>
@@ -2110,18 +2113,18 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   },
                 ])
               }
-              className="w-full py-2 rounded-xl border border-dashed border-amber-400 text-xs font-bold text-amber-900 bg-amber-50/50 hover:bg-amber-50 cursor-pointer flex items-center justify-center gap-1.5"
+              className="hy-btn-soft w-full py-2 rounded-xl border border-dashed border-[var(--hy-primary)] text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
               <span>افزودن ردیف کالای دیگر به این لیست</span>
             </button>
 
-            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs font-semibold text-amber-950 cursor-pointer">
+            <label className="hy-alert-warning flex items-center gap-2 p-2.5 rounded-xl text-xs font-semibold cursor-pointer">
               <input
                 type="checkbox"
                 checked={batchNotifyAssignee}
                 onChange={(e) => setBatchNotifyAssignee(e.target.checked)}
-                className="rounded accent-amber-800 w-4 h-4"
+                className="rounded accent-[var(--hy-primary)] w-4 h-4"
               />
               <span>
                 ارسال نوتیفیکیشن درون‌برنامه‌ای برای{' '}
@@ -2129,25 +2132,25 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               </span>
             </label>
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-stone-100">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsAddShoppingOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="button"
                 onClick={() => submitBatchShopping(true)}
-                className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 rounded-lg cursor-pointer"
+                className="hy-btn-soft flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>ثبت و ارسال در پیام‌رسان</span>
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 ثبت {toPersianDigits(batchRows.filter((r) => r.title.trim()).length || 1)} قلم در لیست خرید
               </button>
@@ -2168,13 +2171,13 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[var(--hy-text)] mb-1">
                   کاربر گیرنده لیست
                 </label>
                 <select
                   value={sendRecipientMemberId}
                   onChange={(e) => handleRecipientChangeInModal(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3 py-2 rounded-lg cursor-pointer"
                 >
                   <option value="all">همه اعضای خانواده</option>
                   {familyMembers.map((m) => (
@@ -2185,7 +2188,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[var(--hy-text)] mb-1">
                   عنوان لیست ارسالی
                 </label>
                 <input
@@ -2193,11 +2196,11 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   value={sendListTitle}
                   onChange={(e) => setSendListTitle(e.target.value)}
                   placeholder="خرید هفتگی"
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3 py-2 rounded-lg"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[var(--hy-text)] mb-1">
                   توضیح کوتاه (اختیاری)
                 </label>
                 <input
@@ -2205,21 +2208,21 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   value={sendNote}
                   onChange={(e) => setSendNote(e.target.value)}
                   placeholder="لطفاً تا عصر تهیه شود"
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3 py-2 rounded-lg"
                 />
               </div>
             </div>
 
             {recipientReassignedNotice && (
-              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium">
+              <div className="hy-alert-success p-2.5 rounded-xl text-xs font-medium">
                 {recipientReassignedNotice}
               </div>
             )}
 
             {/* Quick Select by List Group */}
             {listGroups.length > 0 && (
-              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2 text-xs">
-                <div className="font-bold text-stone-700">
+              <div className="p-3 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-2 text-xs">
+                <div className="font-bold text-[var(--hy-text)]">
                   انتخاب سریع بر اساس عنوان لیست‌ها (امکان انتخاب چند لیست):
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -2236,10 +2239,10 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         key={grp}
                         type="button"
                         onClick={() => toggleGroupInSendModal(grp)}
-                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer transition-colors ${
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                           isAllPicked
                             ? 'hy-btn-primary border-transparent'
-                            : 'bg-white text-stone-700 border-stone-200 hover:border-amber-400'
+                            : 'bg-[var(--hy-surface)] text-[var(--hy-text)] border-[var(--hy-border)] hover:border-[var(--hy-primary)]'
                         }`}
                       >
                         {isAllPicked && <Check className="w-3 h-3" />}
@@ -2255,8 +2258,8 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
             )}
 
             {/* Item Checkboxes */}
-            <div className="p-3 rounded-xl border border-stone-200 bg-stone-50/60 space-y-2 text-xs">
-              <div className="flex items-center justify-between font-bold text-stone-800">
+            <div className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] space-y-2 text-xs">
+              <div className="flex items-center justify-between font-bold text-[var(--hy-text)]">
                 <span>
                   اقلام انتخاب‌شده ({toPersianDigits(itemsForSendMessage.length)} قلم)
                 </span>
@@ -2270,7 +2273,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           : pendingShopping.map((s) => s.id)
                       )
                     }
-                    className="text-amber-800 hover:underline cursor-pointer"
+                    className="text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                   >
                     {selectedSendItemIds.length === pendingShopping.length
                       ? 'لغو همه'
@@ -2281,22 +2284,22 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
 
               <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {pendingShopping.length === 0 ? (
-                  <div className="text-stone-400 text-[11px] py-2">قلم در انتظار خریدی ثبت نشده است.</div>
+                  <div className="text-[var(--hy-text-muted)] text-[11px] py-2">قلم در انتظار خریدی ثبت نشده است.</div>
                 ) : (
                   pendingShopping.map((s) => (
                     <label
                       key={s.id}
-                      className="flex items-center gap-2 p-2 rounded-lg bg-white border border-stone-200/80 hover:border-amber-300 cursor-pointer"
+                      className="flex items-center gap-2 p-2 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] hover:border-[var(--hy-primary)] cursor-pointer transition-colors"
                     >
                       <input
                         type="checkbox"
                         checked={selectedSendItemIds.includes(s.id)}
                         onChange={() => toggleSendItemSelection(s.id)}
-                        className="rounded border-stone-300 accent-amber-800"
+                        className="rounded border-[var(--hy-border)] accent-[var(--hy-primary)]"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="font-semibold text-stone-800 truncate">{s.title}</div>
-                        <div className="text-[10px] text-stone-500 truncate">
+                        <div className="font-semibold text-[var(--hy-text)] truncate">{s.title}</div>
+                        <div className="text-[10px] text-[var(--hy-text-muted)] truncate">
                           {toPersianDigits(s.quantity)} {s.unit}
                           {s.assignedMemberName ? ` · مسئول: ${s.assignedMemberName}` : ''}
                         </div>
@@ -2309,17 +2312,17 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
 
             {/* Formatted Message Preview */}
             <div>
-              <div className="text-[11px] text-stone-500 mb-1">پیش‌نمایش متن ارسالی:</div>
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs whitespace-pre-wrap text-stone-800 leading-relaxed max-h-36 overflow-y-auto">
+              <div className="text-[11px] text-[var(--hy-text-muted)] mb-1">پیش‌نمایش متن ارسالی:</div>
+              <div className="p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-xs whitespace-pre-wrap text-[var(--hy-text)] leading-relaxed max-h-36 overflow-y-auto">
                 {shoppingShareMessage}
               </div>
             </div>
 
             {/* Dispatch 1: In-App Notification */}
             {onSendShoppingList && (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-amber-50/70 border border-amber-200">
-                <div className="text-xs text-amber-950 font-semibold flex items-center gap-2">
-                  <Bell className="w-4 h-4 text-amber-800 shrink-0" />
+              <div className="hy-alert-warning flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl">
+                <div className="text-xs font-semibold flex items-center gap-2">
+                  <Bell className="w-4 h-4 shrink-0" />
                   <span>
                     {sendNotifDispatched
                       ? `نوتیفیکیشن لیست خرید برای ${resolvedRecipientName} ارسال شد ✓`
@@ -2330,7 +2333,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   type="button"
                   disabled={itemsForSendMessage.length === 0}
                   onClick={handleDispatchShoppingNotification}
-                  className={`flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors ${
+                  className={`flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 ${
                     sendNotifDispatched
                       ? 'hy-btn-success'
                       : 'hy-btn-primary'
@@ -2353,7 +2356,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   setSendCopiedToast(true);
                   setTimeout(() => setSendCopiedToast(false), 3000);
                 }}
-                className="flex items-center justify-center gap-2 p-2.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition-colors"
+                className="hy-badge-info flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap"
               >
                 <span>ارسال در تلگرام</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -2368,7 +2371,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   setSendCopiedToast(true);
                   setTimeout(() => setSendCopiedToast(false), 3000);
                 }}
-                className="flex items-center justify-center gap-2 p-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition-colors"
+                className="hy-badge-success flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap"
               >
                 <span>ارسال در بله</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -2383,7 +2386,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   setSendCopiedToast(true);
                   setTimeout(() => setSendCopiedToast(false), 3000);
                 }}
-                className="flex items-center justify-center gap-2 p-2.5 rounded-xl border border-green-200 bg-green-50 hover:bg-green-100 text-green-900 text-xs font-semibold transition-colors"
+                className="hy-badge-success flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap"
               >
                 <span>ارسال در واتساپ</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -2397,9 +2400,9 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 setSendCopiedToast(true);
                 setTimeout(() => setSendCopiedToast(false), 2800);
               }}
-              className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-800 text-xs font-semibold cursor-pointer"
+              className="hy-btn-soft w-full flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold cursor-pointer"
             >
-              <Copy className="w-3.5 h-3.5 text-stone-500" />
+              <Copy className="w-3.5 h-3.5" />
               <span>
                 {sendCopiedToast
                   ? 'متن لیست خرید کپی شد — در پیام‌رسان Paste کنید ✓'
@@ -2411,7 +2414,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setIsSendListModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 بستن
               </button>
@@ -2432,19 +2435,19 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
           <form onSubmit={handleSaveShoppingEdit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  نام کالا <span className="text-rose-500">*</span>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                  نام کالا <span className="text-[var(--hy-danger)]">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={shopForm.title}
                   onChange={(e) => setShopForm({ ...shopForm, title: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   نام لیست خرید
                 </label>
                 <input
@@ -2452,14 +2455,14 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   placeholder="مثال: خرید هفتگی"
                   value={shopForm.listGroup}
                   onChange={(e) => setShopForm({ ...shopForm, listGroup: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">دسته‌بندی</label>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">دسته‌بندی</label>
                 <select
                   value={shopForm.category}
                   onChange={(e) => setShopForm({ ...shopForm, category: e.target.value as ShoppingCategory })}
@@ -2473,7 +2476,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">خریدار</label>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">خریدار</label>
                 <select
                   value={shopForm.assignedMemberId}
                   onChange={(e) => setShopForm({ ...shopForm, assignedMemberId: e.target.value })}
@@ -2491,18 +2494,18 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">تعداد / مقدار</label>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">تعداد / مقدار</label>
                 <input
                   type="number"
                   min="0.1"
                   step="any"
                   value={shopForm.quantityText}
                   onChange={(e) => setShopForm({ ...shopForm, quantityText: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg tabular-nums"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">واحد</label>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">واحد</label>
                 <select
                   value={shopForm.unitSelect}
                   onChange={(e) => setShopForm({ ...shopForm, unitSelect: e.target.value })}
@@ -2531,24 +2534,24 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 />
               ) : (
                 <div className="flex items-end">
-                  <div className="w-full p-2.5 rounded-lg bg-stone-50 border border-stone-200 text-[11px] text-stone-500">
+                  <div className="w-full p-2.5 rounded-lg bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-[11px] text-[var(--hy-text-muted)]">
                     قیمت پس از تایید خرید ثبت می‌شود.
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setEditingShopItem(null)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 ثبت تغییرات
               </button>
@@ -2574,14 +2577,14 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 value={purchaseForm.actualPrice}
                 onChange={(val) => setPurchaseForm({ ...purchaseForm, actualPrice: val })}
               />
-              <p className="text-[11px] text-stone-500 mt-1">
+              <p className="text-[11px] text-[var(--hy-text-muted)] mt-1">
                 در صورت وارد کردن مبلغ، هزینه به‌طور خودکار به «مخارج و برداشت‌های خانه» اضافه می‌شود.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   مقدار خریداری شده
                 </label>
                 <input
@@ -2593,12 +2596,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('pQty')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setPurchaseForm({ ...purchaseForm, quantityText: e.target.value })}
-                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg tabular-nums"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">واحد</label>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">واحد</label>
                 <select
                   value={purchaseForm.unitSelect}
                   onChange={(e) => setPurchaseForm({ ...purchaseForm, unitSelect: e.target.value })}
@@ -2613,13 +2616,13 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
-              <label className="flex items-center gap-2 text-xs font-bold text-amber-950 cursor-pointer">
+            <div className="hy-alert-warning p-3.5 rounded-xl space-y-3">
+              <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
                 <input
                   type="checkbox"
                   checked={purchaseForm.addToInventory}
                   onChange={(e) => setPurchaseForm({ ...purchaseForm, addToInventory: e.target.checked })}
-                  className="rounded accent-amber-800 w-4 h-4"
+                  className="rounded accent-[var(--hy-primary)] w-4 h-4"
                 />
                 <span>افزودن خودکار این کالا به موجودی انبار</span>
               </label>
@@ -2627,7 +2630,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               {purchaseForm.addToInventory && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                    <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
                       انبار مقصد
                     </label>
                     <select
@@ -2643,7 +2646,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                    <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
                       حد هشدار خرید مجدد
                     </label>
                     <input
@@ -2656,7 +2659,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       onChange={(e) =>
                         setPurchaseForm({ ...purchaseForm, minThresholdText: e.target.value })
                       }
-                      className="hy-input w-full px-3 py-1.5 text-xs rounded-lg"
+                      className="hy-input w-full px-3 py-1.5 text-xs rounded-lg tabular-nums"
                     />
                   </div>
                 </div>
@@ -2667,13 +2670,13 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setPurchasingItem(null)}
-                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="hy-btn-success px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-success px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 ثبت خرید و انتقال به انبار
               </button>
@@ -2696,8 +2699,8 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
         >
           <form onSubmit={handleSaveInventory} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                نام کالا <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                نام کالا <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -2707,19 +2710,19 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 onFocus={() => setFocusedField('invTitle')}
                 onBlur={() => setFocusedField(null)}
                 onChange={(e) => setInvForm({ ...invForm, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   انتخاب انبار
                 </label>
                 <select
                   value={invForm.warehouseId}
                   onChange={(e) => setInvForm({ ...invForm, warehouseId: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {warehouses.map((wh) => (
                     <option key={wh.id} value={wh.id}>
@@ -2730,7 +2733,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   جزئیات قفسه / محل دقیق (اختیاری)
                 </label>
                 <input
@@ -2740,14 +2743,14 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('invLoc')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setInvForm({ ...invForm, location: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   موجودی فعلی
                 </label>
                 <input
@@ -2759,12 +2762,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('invQty')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setInvForm({ ...invForm, quantityText: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg tabular-nums"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   حد هشدار اتمام
                 </label>
                 <input
@@ -2776,16 +2779,16 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('invMin')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setInvForm({ ...invForm, minThresholdText: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg tabular-nums"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">واحد</label>
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">واحد</label>
                 <select
                   value={invForm.unitSelect}
                   onChange={(e) => setInvForm({ ...invForm, unitSelect: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
                 >
                   {UNIT_OPTIONS.map((u) => (
                     <option key={u} value={u}>
@@ -2797,13 +2800,13 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                 خریدار / مسئول کالا (اختیاری)
               </label>
               <select
                 value={invForm.buyerMemberId}
                 onChange={(e) => setInvForm({ ...invForm, buyerMemberId: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg bg-white cursor-pointer"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-lg cursor-pointer"
               >
                 <option value="">همه اعضا</option>
                 {familyMembers.map((m) => (
@@ -2814,20 +2817,20 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => {
                   setIsAddInventoryOpen(false);
                   setEditingInvItem(null);
                 }}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {editingInvItem ? 'ذخیره تغییرات انبار' : 'ذخیره در انبار'}
               </button>
@@ -2849,7 +2852,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
           maxWidth="md"
         >
           <div className="space-y-4">
-            <form onSubmit={handleSaveWarehouse} className="space-y-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200">
+            <form onSubmit={handleSaveWarehouse} className="space-y-3 p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
@@ -2859,7 +2862,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('whName')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setWarehouseForm({ ...warehouseForm, name: e.target.value })}
-                  className="px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white"
+                  className="hy-input px-3 py-1.5 text-xs rounded-lg"
                 />
                 <input
                   type="text"
@@ -2868,7 +2871,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   onFocus={() => setFocusedField('whDesc')}
                   onBlur={() => setFocusedField(null)}
                   onChange={(e) => setWarehouseForm({ ...warehouseForm, description: e.target.value })}
-                  className="px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white"
+                  className="hy-input px-3 py-1.5 text-xs rounded-lg"
                 />
               </div>
               <div className="flex justify-end gap-2">
@@ -2879,14 +2882,14 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       setEditingWarehouse(null);
                       setWarehouseForm({ name: '', description: '' });
                     }}
-                    className="px-3 py-1.5 text-xs text-stone-600 bg-stone-200 rounded-lg cursor-pointer"
+                    className="px-3 py-1.5 text-xs text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface)] border border-[var(--hy-border)] rounded-lg cursor-pointer whitespace-nowrap"
                   >
                     انصراف
                   </button>
                 )}
                 <button
                   type="submit"
-                  className="hy-btn-primary px-4 py-1.5 text-xs font-semibold rounded-lg cursor-pointer"
+                  className="hy-btn-primary px-4 py-1.5 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap"
                 >
                   {editingWarehouse ? 'ذخیره تغییر نام انبار' : '+ افزودن انبار جدید'}
                 </button>
@@ -2897,12 +2900,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               {warehouses.map((wh) => (
                 <div
                   key={wh.id}
-                  className="p-3 rounded-xl border border-stone-200 bg-white flex items-center justify-between gap-2 text-xs"
+                  className="hy-card p-3 rounded-xl flex items-center justify-between gap-2 text-xs"
                 >
                   <div>
-                    <div className="font-bold text-stone-900">{wh.name}</div>
+                    <div className="font-bold text-[var(--hy-text)]">{wh.name}</div>
                     {wh.description && (
-                      <div className="text-[11px] text-stone-500 mt-0.5">{wh.description}</div>
+                      <div className="text-[11px] text-[var(--hy-text-muted)] mt-0.5">{wh.description}</div>
                     )}
                   </div>
                   <div className="flex items-center gap-1">
@@ -2912,7 +2915,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         setEditingWarehouse(wh);
                         setWarehouseForm({ name: wh.name, description: wh.description || '' });
                       }}
-                      className="p-1.5 text-stone-500 hover:text-stone-900 rounded-md cursor-pointer"
+                      className="hy-icon-btn p-1.5 text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
                       title="ویرایش انبار"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
@@ -2921,7 +2924,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => handleDeleteWarehouse(wh.id)}
-                        className="p-1.5 text-rose-500 hover:text-rose-700 rounded-md cursor-pointer"
+                        className="hy-icon-btn p-1.5 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-md cursor-pointer"
                         title="حذف انبار"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2951,9 +2954,9 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               return (
                 <div
                   key={key}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 text-xs"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-xs"
                 >
-                  <div className="flex items-center gap-2 font-semibold text-stone-800">
+                  <div className="flex items-center gap-2 font-semibold text-[var(--hy-text)]">
                     <span
                       className="w-3 h-3 rounded-full shrink-0"
                       style={{ backgroundColor: currentColor }}
@@ -2968,7 +2971,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         title={sw.labelFa}
                         onClick={() => handleChangeCategoryColor(key, sw.hex)}
                         className={`w-5 h-5 rounded-full cursor-pointer border-2 transition-transform hover:scale-110 ${
-                          currentColor === sw.hex ? 'border-stone-900 scale-110' : 'border-white'
+                          currentColor === sw.hex ? 'border-[var(--hy-text)] scale-110' : 'border-[var(--hy-surface)]'
                         }`}
                         style={{ backgroundColor: sw.hex }}
                       />
@@ -2991,7 +2994,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
           maxWidth="2xl"
         >
           <form onSubmit={handleConfirmScannedPurchases} className="space-y-4">
-            {/* Hidden file inputs */}
+            {/* Hidden file input */}
             <input
               ref={scanFileInputRef}
               type="file"
@@ -2999,26 +3002,18 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               onChange={handleScanImageUpload}
               className="hidden"
             />
-            <input
-              ref={scanCameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handleScanImageUpload}
-              className="hidden"
-            />
 
             {/* Upload & Text Input Area */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* Photo / Camera Box */}
-              <div className="p-3.5 rounded-xl border border-dashed border-stone-300 bg-stone-50/70 flex flex-col justify-between gap-3">
+              <div className="p-3.5 rounded-xl border border-dashed border-[var(--hy-border)] bg-[var(--hy-surface-muted)] flex flex-col justify-between gap-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-stone-800">تصویر فاکتور یا لیست خرید</span>
+                  <span className="text-xs font-bold text-[var(--hy-text)]">تصویر فاکتور یا لیست خرید</span>
                   {scanImageDataUrl && (
                     <button
                       type="button"
                       onClick={() => setScanImageDataUrl('')}
-                      className="text-[11px] text-rose-600 hover:underline flex items-center gap-1 cursor-pointer"
+                      className="text-[11px] text-[var(--hy-danger)] hover:underline flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
                       <X className="w-3 h-3" />
                       <span>حذف تصویر</span>
@@ -3027,7 +3022,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 </div>
 
                 {scanImageDataUrl ? (
-                  <div className="relative rounded-lg overflow-hidden border border-stone-200 bg-white max-h-36 flex items-center justify-center">
+                  <div className="relative rounded-lg overflow-hidden border border-[var(--hy-border)] bg-[var(--hy-surface)] max-h-36 flex items-center justify-center">
                     <img
                       src={scanImageDataUrl}
                       alt="پیش‌نمایش فاکتور"
@@ -3035,7 +3030,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                     />
                   </div>
                 ) : (
-                  <p className="text-[11px] text-stone-500 leading-relaxed">
+                  <p className="text-[11px] text-[var(--hy-text-muted)] leading-relaxed">
                     عکس از فاکتور سوپرمارکت، رسید کاغذی یا لیست خرید دست‌نویس خط‌خورده را بارگذاری کنید.
                   </p>
                 )}
@@ -3044,15 +3039,15 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => scanFileInputRef.current?.click()}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-stone-200 hover:border-stone-400 text-xs font-semibold text-stone-700 cursor-pointer"
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] hover:border-[var(--hy-primary)] text-xs font-semibold text-[var(--hy-text)] cursor-pointer whitespace-nowrap transition-colors"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>انتخاب تصویر</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => scanCameraInputRef.current?.click()}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 text-xs font-semibold text-amber-900 cursor-pointer"
+                    onClick={() => setIsScanCameraOpen(true)}
+                    className="hy-btn-soft flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
                     <Camera className="w-3.5 h-3.5" />
                     <span>دوربین</span>
@@ -3061,9 +3056,9 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               </div>
 
               {/* Text List Box */}
-              <div className="p-3.5 rounded-xl border border-stone-200 bg-white flex flex-col justify-between gap-2">
+              <div className="hy-card p-3.5 rounded-xl flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-stone-800">
+                  <label className="text-xs font-bold text-[var(--hy-text)]">
                     یا درج متن فهرست خرید
                   </label>
                   <button
@@ -3073,7 +3068,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         'شیر کم‌چرب ۲ بطری ۱۲۰۰۰۰\nگوجه فرنگی ۲ کیلوگرم ۹۵۰۰۰\nقرص ماشین ظرفشویی فینیش ۱ بسته ۴۸۰۰۰۰'
                       )
                     }
-                    className="text-[11px] text-amber-800 hover:underline font-medium cursor-pointer"
+                    className="text-[11px] text-[var(--hy-primary)] hover:underline font-medium cursor-pointer whitespace-nowrap"
                   >
                     درج متن نمونه
                   </button>
@@ -3083,7 +3078,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   value={scanRawText}
                   onChange={(e) => setScanRawText(e.target.value)}
                   placeholder="هر قلم در یک سطر؛ مثال:&#10;شیر ۲ بطری ۱۲۰۰۰۰&#10;برنج طارم ۵ کیلوگرم ۶۸۰۰۰۰"
-                  className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg focus:outline-hidden focus:border-amber-600 resize-none"
+                  className="hy-input w-full px-3 py-2 text-xs rounded-lg resize-none"
                 />
               </div>
             </div>
@@ -3094,7 +3089,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 type="button"
                 onClick={handleAnalyzeScan}
                 disabled={isScanning}
-                className="hy-btn-primary flex items-center gap-2 px-4 py-2 rounded-xl disabled:opacity-60 text-xs font-semibold cursor-pointer shadow-xs"
+                className="hy-btn-primary flex items-center gap-2 px-4 py-2 rounded-xl disabled:opacity-60 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isScanning ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -3107,7 +3102,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               <button
                 type="button"
                 onClick={handleAddEmptyScanRow}
-                className="flex items-center gap-1 px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold cursor-pointer"
+                className="flex items-center gap-1 px-3 py-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] hover:text-[var(--hy-text)] text-[var(--hy-text-muted)] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>افزودن سطر دستی</span>
@@ -3115,23 +3110,23 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
             </div>
 
             {scanError && (
-              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              <div className="hy-alert-danger p-2.5 rounded-xl text-xs">
                 {scanError}
               </div>
             )}
 
             {scanInfoNote && (
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <div className="hy-alert-warning p-2.5 rounded-xl text-xs">
                 {scanInfoNote}
               </div>
             )}
 
             {/* Unreadable Row Numbers Alert */}
             {scanUnreadableRows.length > 0 && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
+              <div className="hy-alert-warning p-3 rounded-xl text-xs space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-bold text-amber-900">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>
                       ردیف‌های شماره{' '}
                       {scanUnreadableRows.map((u) => toPersianDigits(u.rowNumber)).join('، ')}{' '}
@@ -3141,12 +3136,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                   <button
                     type="button"
                     onClick={handleAddEmptyScanRow}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold text-[11px] hover:bg-amber-100 cursor-pointer shrink-0"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-warning-border)] font-semibold text-[11px] cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     + افزودن ردیف جایگزین
                   </button>
                 </div>
-                <ul className="space-y-1 text-[11px] text-amber-900/90 pr-5 list-disc">
+                <ul className="space-y-1 text-[11px] opacity-90 pr-5 list-disc">
                   {scanUnreadableRows.map((u) => (
                     <li key={`unread_${u.rowNumber}`}>
                       <strong>ردیف {toPersianDigits(u.rowNumber)}:</strong> {u.reason}
@@ -3159,10 +3154,10 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
 
             {/* Extracted Items Review Section (Mirrors Batch Shopping List Registration UI) */}
             {(scannedRows.length > 0 || scanImageDataUrl) && (
-              <div className="space-y-3 pt-2 border-t border-stone-200">
+              <div className="space-y-3 pt-2 border-t border-[var(--hy-border)]">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                       نام فروشگاه / محل خرید (اختیاری)
                     </label>
                     <input
@@ -3170,7 +3165,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       placeholder="مثال: هایپراستار، شهروند، تره‌بار..."
                       value={scanStoreName}
                       onChange={(e) => setScanStoreName(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg"
+                      className="hy-input w-full px-3 py-2 text-xs rounded-lg"
                     />
                   </div>
                   <div>
@@ -3183,13 +3178,13 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-stone-800">
+                  <span className="text-xs font-bold text-[var(--hy-text)]">
                     اقلام فهرست ({toPersianDigits(scannedRows.length)} ردیف)
                   </span>
                   <button
                     type="button"
                     onClick={handleAddEmptyScanRow}
-                    className="flex items-center gap-1 text-xs font-semibold text-amber-800 hover:text-amber-950 cursor-pointer"
+                    className="flex items-center gap-1 text-xs font-semibold text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>+ افزودن قلم دیگر</span>
@@ -3202,12 +3197,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       key={row.rowId}
                       className={`p-3.5 rounded-xl border space-y-3 ${
                         row.selected
-                          ? 'bg-stone-50/70 border-stone-200'
-                          : 'bg-stone-50/40 border-stone-100 opacity-60'
+                          ? 'bg-[var(--hy-surface-muted)] border-[var(--hy-border)]'
+                          : 'bg-[var(--hy-surface-muted)]/50 border-[var(--hy-border)] opacity-60'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <label className="flex items-center gap-2 text-[11px] font-bold text-stone-700 cursor-pointer">
+                        <label className="flex items-center gap-2 text-[11px] font-bold text-[var(--hy-text)] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={row.selected}
@@ -3218,11 +3213,11 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                 )
                               )
                             }
-                            className="rounded accent-amber-800 w-4 h-4 shrink-0 cursor-pointer"
+                            className="rounded accent-[var(--hy-primary)] w-4 h-4 shrink-0 cursor-pointer"
                           />
                           <span>قلم شماره {toPersianDigits(row.rowNumber || idx + 1)}</span>
                           {row.matchedPendingId && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                            <span className="hy-badge-success text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap">
                               تطبیق با لیست خرید
                             </span>
                           )}
@@ -3232,7 +3227,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                           onClick={() =>
                             setScannedRows((prev) => prev.filter((r) => r.rowId !== row.rowId))
                           }
-                          className="p-1 text-stone-400 hover:text-rose-600 rounded-md cursor-pointer"
+                          className="hy-icon-btn p-1 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-md cursor-pointer"
                           title="حذف این ردیف"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -3242,8 +3237,8 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       {/* Row 1: Item Title + Category */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                            نام کالا <span className="text-rose-500">*</span>
+                          <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
+                            نام کالا <span className="text-[var(--hy-danger)]">*</span>
                           </label>
                           <input
                             type="text"
@@ -3261,7 +3256,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                          <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
                             دسته‌بندی کالا
                           </label>
                           <select
@@ -3289,7 +3284,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       {/* Row 2: Quantity + Unit + Price */}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                          <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                          <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
                             تعداد / مقدار
                           </label>
                           <input
@@ -3306,12 +3301,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                 )
                               )
                             }
-                            className="hy-input w-full px-3 py-2 text-xs rounded-lg"
+                            className="hy-input w-full px-3 py-2 text-xs rounded-lg tabular-nums"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                          <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
                             واحد اندازه‌گیری
                           </label>
                           <select
@@ -3351,7 +3346,7 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                                   )
                                 )
                               }
-                              className="hy-input mt-1.5 w-full px-3 py-1.5 text-xs border-amber-300 rounded-lg"
+                              className="hy-input mt-1.5 w-full px-3 py-1.5 text-xs rounded-lg"
                             />
                           )}
                         </div>
@@ -3375,8 +3370,8 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                 </div>
 
                 {/* Summary & Warehouse Destination */}
-                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between font-bold text-amber-950">
+                <div className="hy-alert-warning p-3.5 rounded-xl space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between font-bold">
                     <span>
                       تعداد اقلام انتخابی: {toPersianDigits(scannedRows.filter((r) => r.selected && r.title.trim()).length)} قلم
                     </span>
@@ -3390,22 +3385,22 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
-                    <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700 cursor-pointer">
+                    <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
                       <input
                         type="checkbox"
                         checked={scanAddToInventory}
                         onChange={(e) => setScanAddToInventory(e.target.checked)}
-                        className="rounded accent-amber-800 w-3.5 h-3.5"
+                        className="rounded accent-[var(--hy-primary)] w-3.5 h-3.5"
                       />
                       <span>افزودن خودکار اقلام اسکن‌شده به انبار</span>
                     </label>
                     {scanAddToInventory && (
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-semibold text-stone-700 shrink-0">انبار مقصد:</span>
+                        <span className="text-[11px] font-semibold shrink-0">انبار مقصد:</span>
                         <select
                           value={scanWarehouseId}
                           onChange={(e) => setScanWarehouseId(e.target.value)}
-                          className="hy-input grow px-2.5 py-1.5 text-xs border-amber-300 rounded-lg cursor-pointer"
+                          className="hy-input grow px-2.5 py-1.5 text-xs rounded-lg cursor-pointer"
                         >
                           {warehouses.map((wh) => (
                             <option key={wh.id} value={wh.id}>
@@ -3416,12 +3411,12 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
                       </div>
                     )}
                   </div>
-                  <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700 cursor-pointer">
+                  <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
                     <input
                       type="checkbox"
                       checked={scanRecordExpense}
                       onChange={(e) => setScanRecordExpense(e.target.checked)}
-                      className="rounded accent-amber-800 w-3.5 h-3.5"
+                      className="rounded accent-[var(--hy-primary)] w-3.5 h-3.5"
                     />
                     <span>ثبت جمع مبلغ فاکتور به‌عنوان هزینه خرید در بخش امور مالی و مخارج</span>
                   </label>
@@ -3433,14 +3428,14 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setIsScanModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] bg-[var(--hy-surface-muted)] rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="submit"
                 disabled={scannedRows.filter((r) => r.selected && r.title.trim()).length === 0}
-                className="hy-btn-success px-5 py-2 text-xs font-semibold disabled:opacity-50 rounded-lg cursor-pointer"
+                className="hy-btn-success px-5 py-2 text-xs font-semibold disabled:opacity-50 rounded-xl cursor-pointer whitespace-nowrap"
               >
                 ثبت نهایی اقلام خریداری‌شده
               </button>
@@ -3466,6 +3461,19 @@ export const ShoppingModule: React.FC<ShoppingModuleProps> = ({
           message={`آیا از حذف «${itemToDelete.title}» اطمینان دارید؟`}
         />
       )}
+      <CameraCaptureModal
+        isOpen={isScanCameraOpen}
+        onClose={() => setIsScanCameraOpen(false)}
+        title="اسکن زنده فاکتور یا لیست خرید با دوربین"
+        description="فاکتور فروشگاه یا یادداشت خرید را مقابل دوربین قرار دهید و عکس بگیرید"
+        defaultFacingMode="environment"
+        onFallbackUpload={() => scanFileInputRef.current?.click()}
+        onCapture={(imgUrl) => {
+          setScanImageDataUrl(imgUrl);
+          setScanError(null);
+          void runScanAnalysis(imgUrl, scanRawText);
+        }}
+      />
     </div>
   );
 };

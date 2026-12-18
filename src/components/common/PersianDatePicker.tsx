@@ -107,7 +107,7 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
     updatePosition();
 
     const handleReposition = () => updatePosition();
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleClickOutside = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
         triggerRef.current?.contains(target) ||
@@ -120,12 +120,12 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
 
     window.addEventListener('resize', handleReposition);
     window.addEventListener('scroll', handleReposition, true);
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
 
     return () => {
       window.removeEventListener('resize', handleReposition);
       window.removeEventListener('scroll', handleReposition, true);
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
     };
   }, [isOpen, updatePosition]);
 
@@ -265,7 +265,7 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
       {/* Weekday labels */}
       <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[var(--hy-text-subtle)] mb-1 [&>*]:min-w-0">
         {PERSIAN_WEEK_DAYS.map((wd, idx) => (
-          <span key={wd} className={idx === 6 ? 'text-rose-500' : ''}>
+          <span key={wd} className={idx === 6 ? 'text-[var(--hy-danger)]' : ''}>
             {wd}
           </span>
         ))}
@@ -274,7 +274,7 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
       {/* Days Grid */}
       <div className="grid grid-cols-7 gap-1 text-center [&>*]:min-w-0">
         {Array.from({ length: firstWeekdayOffset }, (_, i) => (
-          <div key={`empty-${i}`} className="h-7 w-full" />
+          <div key={`empty-${i}`} className="h-9 sm:h-7 w-full" />
         ))}
         {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
           const isSelected =
@@ -293,13 +293,13 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
               key={day}
               type="button"
               onClick={() => handleSelectDay(day)}
-              className={`h-7 w-full max-w-[32px] rounded-lg text-xs flex items-center justify-center transition-colors cursor-pointer tabular-nums mx-auto ${
+              className={`h-9 sm:h-7 w-full max-w-[36px] sm:max-w-[32px] rounded-lg text-xs flex items-center justify-center transition-colors cursor-pointer tabular-nums mx-auto ${
                 isSelected
                   ? 'hy-btn-primary font-bold shadow-xs'
                   : isToday
                   ? 'hy-btn-soft font-bold ring-1 ring-[var(--hy-primary-soft-border)]'
                   : isFriday
-                  ? 'hover:bg-rose-50 text-rose-500'
+                  ? 'hover:bg-[var(--hy-danger-soft)] text-[var(--hy-danger)]'
                   : 'hover:bg-[var(--hy-surface-muted)] text-[var(--hy-text)]'
               }`}
             >
@@ -310,32 +310,32 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
       </div>
 
       {/* Quick selections */}
-      <div className="pt-2.5 mt-2 border-t border-[var(--hy-border)] flex flex-wrap gap-1 text-[10px]">
+      <div className="pt-2.5 mt-2 border-t border-[var(--hy-border)] flex flex-wrap gap-1.5 text-[10px]">
         <button
           type="button"
           onClick={() => handleQuickSelect('today')}
-          className="px-2 py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
+          className="px-2.5 py-1.5 sm:py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
         >
           امروز
         </button>
         <button
           type="button"
           onClick={() => handleQuickSelect('tomorrow')}
-          className="px-2 py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
+          className="px-2.5 py-1.5 sm:py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
         >
           فردا
         </button>
         <button
           type="button"
           onClick={() => handleQuickSelect('nextWeek')}
-          className="px-2 py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
+          className="px-2.5 py-1.5 sm:py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer"
         >
           هفته بعد
         </button>
         <button
           type="button"
           onClick={() => handleQuickSelect('endOfMonth')}
-          className="px-2 py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer mr-auto"
+          className="px-2.5 py-1.5 sm:py-0.5 bg-[var(--hy-surface-muted)] hover:bg-[var(--hy-primary-soft)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] rounded-md cursor-pointer mr-auto"
         >
           پایان ماه
         </button>
@@ -347,7 +347,7 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
     <div className="relative w-full">
       {label && (
         <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
-          {label} {required && <span className="text-rose-500">*</span>}
+          {label} {required && <span className="text-[var(--hy-danger)]">*</span>}
         </label>
       )}
 

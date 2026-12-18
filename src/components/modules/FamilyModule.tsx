@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   FamilyMember,
   TaskItem,
@@ -8,7 +8,6 @@ import {
 } from '../../types';
 import { toPersianDigits } from '../../utils/formatters';
 import {
-  UserPlus,
   Plus,
   Phone,
   Mail,
@@ -24,8 +23,15 @@ import {
   Users,
   Shield,
   AlertCircle,
+  Upload,
 } from 'lucide-react';
+import {
+  defaultUserAvatarImg,
+  isImageAvatarValue,
+  resolveBundledAssetUrl,
+} from '../../utils/defaultAssets';
 import { Modal } from '../common/Modal';
+import { CameraCaptureModal } from '../common/CameraCaptureModal';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { getTodayPersian } from '../../utils/persianDate';
 import {
@@ -59,22 +65,22 @@ const ROLE_LABELS: Record<UserRole, { label: string; desc: string; badgeClass: s
   owner: {
     label: 'مالک اصلی',
     desc: 'دسترسی نامحدود، مدیریت اعضا و حذف خانه',
-    badgeClass: 'bg-amber-100 text-amber-900 border-amber-200',
+    badgeClass: 'hy-badge-primary',
   },
   admin: {
     label: 'مدیر خانواده',
     desc: 'ثبت و ویرایش اموال، هزینه‌ها و وظایف',
-    badgeClass: 'bg-stone-100 text-stone-800 border-stone-200',
+    badgeClass: 'hy-badge-info',
   },
   member: {
     label: 'عضو خانواده',
     desc: 'مشاهده اطلاعات، انجام وظایف و ثبت خریدها',
-    badgeClass: 'bg-stone-50 text-stone-600 border-stone-200',
+    badgeClass: 'hy-badge-neutral',
   },
   guest: {
     label: 'مهمان / ناظر',
     desc: 'دسترسی فقط خواندنی به موارد عمومی',
-    badgeClass: 'bg-stone-50 text-stone-400 border-stone-200',
+    badgeClass: 'hy-badge-neutral opacity-80',
   },
 };
 
@@ -137,7 +143,7 @@ const RelationSelector: React.FC<RelationSelectorProps> = ({
 
   return (
     <div className="space-y-1.5">
-      <label className="block text-xs font-semibold text-stone-700">{label}</label>
+      <label className="block text-xs font-semibold text-[var(--hy-text)]">{label}</label>
       <select
         value={selectValue}
         onChange={(e) => {
@@ -149,7 +155,7 @@ const RelationSelector: React.FC<RelationSelectorProps> = ({
             onChange(e.target.value);
           }
         }}
-        className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer focus:outline-hidden focus:border-stone-400"
+        className="hy-input w-full px-3 py-2 text-xs rounded-xl cursor-pointer"
       >
         {RELATION_GROUPS.map((grp) => (
           <optgroup key={grp.group} label={grp.group}>
@@ -171,7 +177,7 @@ const RelationSelector: React.FC<RelationSelectorProps> = ({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="عنوان نسبت را بنویسید"
-          className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-lg bg-white focus:outline-hidden focus:border-stone-400"
+          className="hy-input w-full px-3 py-1.5 text-xs rounded-xl"
         />
       )}
     </div>
@@ -234,6 +240,9 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
   });
 
   const [memberFormError, setMemberFormError] = useState('');
+  const [inviteActionError, setInviteActionError] = useState('');
+  const [isAvatarCameraOpen, setIsAvatarCameraOpen] = useState(false);
+  const avatarFileInputRef = useRef<HTMLInputElement>(null);
 
   // Direct Account Registration Form State
   const [directRegForm, setDirectRegForm] = useState<{
@@ -294,6 +303,13 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
   const senderDisplayName =
     session?.name || members.find((m) => m.isCurrentUser)?.name || 'عضو خانواده';
 
+  useEffect(() => {
+    if (session?.token) {
+      setDirectRegError('');
+      setInviteActionError('');
+    }
+  }, [session?.token]);
+
   const adminCount = members.filter((m) => m.role === 'owner' || m.role === 'admin').length;
   const activeAccountsCount = members.filter((m) => Boolean(findUserForMember(m))).length;
 
@@ -302,6 +318,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
     setInviteModalTab(defaultTab);
     setDirectRegError('');
     setMemberFormError('');
+    setInviteActionError('');
     setDirectRegSuccess(null);
     setShowDirectPassword(false);
     setDirectRegForm({
@@ -382,6 +399,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
     try {
       await registerMemberAccountByAdmin({
         homeId,
+        homeName,
         name: directRegForm.name,
         username: directRegForm.username,
         phone: phoneClean || undefined,
@@ -409,6 +427,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
         language: getAppLanguage(),
         avatar: '👨‍💻',
       });
+      setIsInviteModalOpen(false);
     } catch (err: unknown) {
       setDirectRegError(
         err instanceof Error ? err.message : 'خطا در ایجاد حساب کاربری برای عضو جدید.'
@@ -465,20 +484,28 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
   const handleGenerateInviteLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    const created = await createHomeInvite({
-      homeId,
-      homeName,
-      role: inviteLinkForm.role,
-      relation: inviteLinkForm.relation.trim() || 'عضو خانواده',
-      invitedName: inviteLinkForm.invitedName.trim() || undefined,
-      createdByName: senderDisplayName,
-    });
-    setLatestInvite(created);
-    setInvites(getHomeInvites(homeId));
-    setInviteLinkForm({ invitedName: '', relation: 'همسر', role: 'member' });
+    setInviteActionError('');
+    try {
+      const created = await createHomeInvite({
+        homeId,
+        homeName,
+        role: inviteLinkForm.role,
+        relation: inviteLinkForm.relation.trim() || 'عضو خانواده',
+        invitedName: inviteLinkForm.invitedName.trim() || undefined,
+        createdByName: senderDisplayName,
+      });
+      setLatestInvite(created);
+      setInvites(getHomeInvites(homeId));
+      setInviteLinkForm({ invitedName: '', relation: 'همسر', role: 'member' });
+    } catch (err: unknown) {
+      setInviteActionError(
+        err instanceof Error ? err.message : 'خطا در ایجاد کد دعوت. لطفاً دوباره تلاش کنید.'
+      );
+    }
   };
 
   const handleOpenEditInvite = (inv: InviteToken) => {
+    setInviteActionError('');
     setEditingInvite(inv);
     setEditInviteForm({
       invitedName: inv.invitedName || '',
@@ -490,13 +517,19 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
   const handleSaveEditInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingInvite) return;
-    await updateHomeInvite(editingInvite.code, {
-      invitedName: editInviteForm.invitedName.trim() || undefined,
-      relation: editInviteForm.relation.trim() || 'عضو خانواده',
-      role: editInviteForm.role,
-    });
-    setInvites(getHomeInvites(homeId));
-    setEditingInvite(null);
+    try {
+      await updateHomeInvite(editingInvite.code, {
+        invitedName: editInviteForm.invitedName.trim() || undefined,
+        relation: editInviteForm.relation.trim() || 'عضو خانواده',
+        role: editInviteForm.role,
+      });
+      setInvites(getHomeInvites(homeId));
+      setEditingInvite(null);
+    } catch (err: unknown) {
+      setInviteActionError(
+        err instanceof Error ? err.message : 'خطا در ویرایش کد دعوت.'
+      );
+    }
   };
 
   const handleConfirmDeleteInvite = async () => {
@@ -659,12 +692,12 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
           <div className="px-3 py-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[10px] text-[var(--hy-text-muted)] truncate">حساب‌های ورود فعال</div>
-              <div className="text-sm font-bold text-emerald-700 tabular-nums">
+              <div className="text-sm font-bold text-[var(--hy-success-text)] tabular-nums">
                 {toPersianDigits(activeAccountsCount)}{' '}
                 <span className="text-[10px] font-normal text-[var(--hy-text-subtle)]">حساب</span>
               </div>
             </div>
-            <div className="w-7 h-7 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] flex items-center justify-center text-emerald-700 shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] flex items-center justify-center text-[var(--hy-success)] shrink-0">
               <UserCheck className="w-3.5 h-3.5" />
             </div>
           </div>
@@ -683,6 +716,33 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
           </div>
         </div>
       </div>
+
+      {directRegSuccess && (
+        <div className="hy-alert-success p-3.5 rounded-2xl text-xs flex items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="font-bold">
+              حساب کاربری «{directRegSuccess.name}» با موفقیت ساخته و به خانه اضافه شد ✓
+            </div>
+            <div className="text-[11px]">
+              نام کاربری:{' '}
+              <span className="font-mono font-bold" dir="ltr">
+                @{directRegSuccess.username}
+              </span>{' '}
+              · رمز اولیه:{' '}
+              <span className="font-mono font-bold" dir="ltr">
+                {directRegSuccess.password}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDirectRegSuccess(null)}
+            className="hy-btn-success px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+          >
+            بستن
+          </button>
+        </div>
+      )}
 
       {/* Active Invites Summary Strip for Admins/Owner (Edit & Delete Enabled) */}
       {isAdminOrOwner && invites.length > 0 && (
@@ -704,7 +764,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
             {invites.map((inv) => (
               <div
                 key={inv.code}
-                className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2 text-xs"
+                className="hy-hover-item p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] flex items-center justify-between gap-2 text-xs"
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -745,7 +805,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => setInviteToDelete(inv)}
-                    className="p-1.5 text-[var(--hy-text-muted)] hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                    className="p-1.5 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-lg cursor-pointer transition-colors"
                     title="حذف کد دعوت"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -766,9 +826,17 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
               !t.isCompleted
           ).length;
           const linkedUser = findUserForMember(member);
-          const linkedUsername = linkedUser?.username || linkedUser?.identifier;
+          const linkedUsername = member.username || linkedUser?.username || linkedUser?.identifier;
 
           const isCurrentUserMember =
+            Boolean(
+              session?.userId && (member.userId === session.userId || member.uid === session.userId)
+            ) ||
+            Boolean(
+              session?.username &&
+                member.username &&
+                member.username.trim().toLowerCase() === session.username.trim().toLowerCase()
+            ) ||
             Boolean(
               session?.name &&
                 member.name.trim().toLowerCase() === session.name.trim().toLowerCase()
@@ -782,47 +850,41 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 )
             );
 
-          const isEmojiAvatar =
-            member.avatar &&
-            !member.avatar.startsWith('http') &&
-            !member.avatar.startsWith('/src') &&
-            !member.avatar.startsWith('data:');
+          const resolvedMemberAvatar = resolveBundledAssetUrl(member.avatar) || defaultUserAvatarImg;
+          const isEmojiAvatar = Boolean(member.avatar) && !isImageAvatarValue(resolvedMemberAvatar);
 
           return (
             <div
               key={member.id}
-              className="p-5 rounded-2xl border border-stone-300/80 bg-white shadow-xs flex flex-col justify-between gap-4 hover:border-stone-400 transition-colors"
+              className="hy-card p-5 rounded-2xl flex flex-col justify-between gap-4"
             >
               {/* Member Top Header */}
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3.5 min-w-0">
                   {isEmojiAvatar ? (
-                    <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-2xl shrink-0">
+                    <div className="hy-badge-primary w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shrink-0">
                       {member.avatar}
                     </div>
                   ) : (
                     <img
-                      src={
-                        member.avatar ||
-                        '/src/assets/images/homeyar_user_avatar_1794470077347.jpg'
-                      }
+                      src={resolvedMemberAvatar}
                       alt={member.name}
-                      className="w-12 h-12 rounded-2xl object-cover border border-stone-200 shrink-0"
+                      className="w-12 h-12 rounded-2xl object-cover border border-[var(--hy-border)] shrink-0"
                     />
                   )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-bold text-stone-900 text-sm truncate">
+                      <h3 className="font-bold text-[var(--hy-text)] text-sm truncate">
                         {member.name}
                       </h3>
                       {isCurrentUserMember && (
-                        <span className="text-[10px] text-amber-900 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-semibold">
+                        <span className="hy-badge-primary text-[10px] px-1.5 py-0.5 rounded font-semibold">
                           شما
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-stone-500 mt-1 flex items-center gap-2">
-                      <span className="font-medium text-stone-700">{member.relation}</span>
+                    <div className="text-xs text-[var(--hy-text-muted)] mt-1 flex items-center gap-2">
+                      <span className="font-medium text-[var(--hy-text)]">{member.relation}</span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">عضویت {toPersianDigits(member.joinedDate)}</span>
                     </div>
@@ -830,8 +892,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 </div>
 
                 <span
-                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border shrink-0 ${
-                    ROLE_LABELS[member.role]?.badgeClass || 'bg-stone-100'
+                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg shrink-0 whitespace-nowrap ${
+                    ROLE_LABELS[member.role]?.badgeClass || 'hy-badge-neutral'
                   }`}
                 >
                   {ROLE_LABELS[member.role]?.label || member.role}
@@ -839,52 +901,52 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
               </div>
 
               {/* Two-Column Metric & Contact Row */}
-              <div className="grid grid-cols-2 gap-y-2.5 gap-x-4 pt-3 border-t border-stone-200/70 text-xs">
-                <div className="flex items-center gap-1.5 text-stone-600 min-w-0">
-                  <Phone className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+              <div className="grid grid-cols-2 gap-y-2.5 gap-x-4 pt-3 border-t border-[var(--hy-border)] text-xs">
+                <div className="flex items-center gap-1.5 text-[var(--hy-text-muted)] min-w-0">
+                  <Phone className="w-3.5 h-3.5 text-[var(--hy-text-subtle)] shrink-0" />
                   <span className="tabular-nums truncate" dir="ltr">
                     {member.phone || 'شماره ثبت نشده'}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-stone-600 min-w-0 justify-end">
-                  <Mail className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                <div className="flex items-center gap-1.5 text-[var(--hy-text-muted)] min-w-0 justify-end">
+                  <Mail className="w-3.5 h-3.5 text-[var(--hy-text-subtle)] shrink-0" />
                   <span className="font-mono text-[11px] truncate" dir="ltr">
                     {member.email || '—'}
                   </span>
                 </div>
 
-                <div className="text-[11px] text-stone-500">
+                <div className="text-[11px] text-[var(--hy-text-muted)]">
                   وظایف محول‌شده:{' '}
-                  <strong className="text-amber-900 tabular-nums">
+                  <strong className="text-[var(--hy-primary)] tabular-nums">
                     {toPersianDigits(memberTasksCount)} مورد
                   </strong>
                 </div>
 
                 <div className="text-[11px] flex items-center justify-end gap-1">
                   {linkedUsername ? (
-                    <span className="font-semibold text-emerald-700 flex items-center gap-1" dir="ltr">
+                    <span className="font-semibold text-[var(--hy-success-text)] flex items-center gap-1" dir="ltr">
                       <UserCheck className="w-3.5 h-3.5" />
                       <span className="font-mono">@{linkedUsername}</span>
                     </span>
                   ) : (
-                    <span className="text-stone-400">بدون حساب ورود</span>
+                    <span className="text-[var(--hy-text-subtle)]">بدون حساب ورود</span>
                   )}
                 </div>
               </div>
 
               {(member.role === 'owner' || member.role === 'admin') &&
                 !isValidEmailAddress(member.email || '') && (
-                  <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-900">
+                  <div className="hy-alert-warning px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[11px]">
                     <span className="flex items-center gap-1.5 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <AlertCircle className="w-3.5 h-3.5 text-[var(--hy-warning)] shrink-0" />
                       <span className="truncate">برای دسترسی مدیر/مالک ثبت ایمیل معتبر الزامی است.</span>
                     </span>
                     {(isAdminOrOwner || isCurrentUserMember) && (
                       <button
                         type="button"
                         onClick={() => handleOpenEditMember(member)}
-                        className="font-bold text-amber-950 underline shrink-0 cursor-pointer"
+                        className="font-bold underline shrink-0 cursor-pointer whitespace-nowrap"
                       >
                         ثبت ایمیل
                       </button>
@@ -893,9 +955,9 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 )}
 
               {/* Footer Controls */}
-              <div className="pt-3 border-t border-stone-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="pt-3 border-t border-[var(--hy-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-stone-400">نقش:</span>
+                  <span className="text-[11px] text-[var(--hy-text-subtle)]">نقش:</span>
                   <select
                     value={member.role}
                     disabled={!isAdminOrOwner}
@@ -914,7 +976,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       }
                       onUpdateMember({ ...member, role: nextRole });
                     }}
-                    className="px-2 py-1 text-[11px] border border-stone-200 rounded-lg bg-stone-50 text-stone-700 cursor-pointer disabled:opacity-60"
+                    className="hy-input px-2 py-1 text-[11px] rounded-lg cursor-pointer disabled:opacity-60"
                   >
                     <option value="owner">مالک اصلی</option>
                     <option value="admin">مدیر خانواده</option>
@@ -928,7 +990,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => handleOpenPasswordReset(member)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 hover:bg-amber-50 rounded-lg cursor-pointer transition-colors"
+                      className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[var(--hy-primary)] hover:bg-[var(--hy-primary-soft)] rounded-lg cursor-pointer transition-colors whitespace-nowrap"
                       title="تنظیم یا بازنشانی رمز عبور"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
@@ -940,7 +1002,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => handleOpenEditMember(member)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-stone-600 hover:text-amber-900 hover:bg-stone-100 rounded-lg cursor-pointer transition-colors"
+                      className="hy-icon-btn flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-lg cursor-pointer transition-colors whitespace-nowrap"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                       <span>ویرایش</span>
@@ -951,7 +1013,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => setMemberToDelete(member)}
-                      className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                      className="p-1.5 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-lg cursor-pointer transition-colors"
                       title="حذف از خانه"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -983,17 +1045,15 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
           <div className="space-y-4">
             {!editingMember && (
               <div
-                className={`grid ${
+                className={`hy-segmented grid ${
                   isAdminOrOwner ? 'grid-cols-3' : 'grid-cols-2'
-                } gap-1.5 p-1 rounded-xl bg-stone-100 text-[11px] sm:text-xs font-semibold`}
+                } gap-1.5 p-1 rounded-xl text-[11px] sm:text-xs font-semibold`}
               >
                 <button
                   type="button"
                   onClick={() => setInviteModalTab('link')}
-                  className={`py-2 px-1 rounded-lg transition-all cursor-pointer ${
-                    inviteModalTab === 'link'
-                      ? 'bg-white text-amber-900 shadow-xs'
-                      : 'text-stone-500 hover:text-stone-800'
+                  className={`hy-segmented-btn py-2 px-1 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                    inviteModalTab === 'link' ? 'hy-segmented-btn-active' : ''
                   }`}
                 >
                   لینک و کد دعوت
@@ -1002,10 +1062,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => setInviteModalTab('direct_account')}
-                    className={`py-2 px-1 rounded-lg transition-all cursor-pointer ${
-                      inviteModalTab === 'direct_account'
-                        ? 'bg-white text-amber-900 shadow-xs'
-                        : 'text-stone-500 hover:text-stone-800'
+                    className={`hy-segmented-btn py-2 px-1 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                      inviteModalTab === 'direct_account' ? 'hy-segmented-btn-active' : ''
                     }`}
                   >
                     ثبت‌نام مستقیم
@@ -1014,10 +1072,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 <button
                   type="button"
                   onClick={() => setInviteModalTab('roster')}
-                  className={`py-2 px-1 rounded-lg transition-all cursor-pointer ${
-                    inviteModalTab === 'roster'
-                      ? 'bg-white text-amber-900 shadow-xs'
-                      : 'text-stone-500 hover:text-stone-800'
+                  className={`hy-segmented-btn py-2 px-1 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                    inviteModalTab === 'roster' ? 'hy-segmented-btn-active' : ''
                   }`}
                 >
                   افزودن به لیست
@@ -1027,13 +1083,18 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
             {inviteModalTab === 'link' && !editingMember ? (
               <div className="space-y-4">
+                {inviteActionError && (
+                  <div className="hy-alert-danger p-2.5 rounded-xl text-xs">
+                    {inviteActionError}
+                  </div>
+                )}
                 <form
                   onSubmit={handleGenerateInviteLink}
-                  className="space-y-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200"
+                  className="space-y-3 p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)]"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
                         ساخته شده برای چه شخصی (نام دعوت‌شده)
                       </label>
                       <input
@@ -1045,7 +1106,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                         onChange={(e) =>
                           setInviteLinkForm({ ...inviteLinkForm, invitedName: e.target.value })
                         }
-                        className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white"
+                        className="hy-input w-full px-3 py-2 text-xs rounded-xl"
                       />
                     </div>
                     <RelationSelector
@@ -1056,7 +1117,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                    <label className="block text-[11px] font-semibold text-[var(--hy-text)] mb-1">
                       نقش کاربر پس از عضویت
                     </label>
                     <select
@@ -1064,14 +1125,14 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       onChange={(e) =>
                         setInviteLinkForm({ ...inviteLinkForm, role: e.target.value as UserRole })
                       }
-                      className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                      className="hy-input w-full px-3 py-2 text-xs rounded-xl cursor-pointer"
                     >
                       <option value="admin">مدیر خانواده (دسترسی ثبت و ویرایش)</option>
                       <option value="member">عضو خانواده (دسترسی انجام وظایف و خریدها)</option>
                       <option value="guest">مهمان (مشاهده محدود)</option>
                     </select>
                     {inviteLinkForm.role === 'admin' && (
-                      <p className="text-[11px] text-amber-800 mt-1">
+                      <p className="text-[11px] text-[var(--hy-warning-text)] mt-1">
                         کاربر دعوت‌شده با دسترسی مدیر، هنگام ثبت‌نام ملزم به وارد کردن آدرس ایمیل معتبر خواهد بود.
                       </p>
                     )}
@@ -1079,30 +1140,30 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
                   <button
                     type="submit"
-                    className="hy-btn-primary w-full py-2 text-xs font-bold rounded-lg cursor-pointer"
+                    className="hy-btn-primary w-full py-2 text-xs font-bold rounded-xl cursor-pointer whitespace-nowrap"
                   >
                     ایجاد کد و لینک دعوت اختصاصی
                   </button>
                 </form>
 
                 {latestInvite && (
-                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5 text-xs">
+                  <div className="hy-alert-success p-3.5 rounded-xl space-y-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="space-y-0.5">
-                        <span className="font-bold text-emerald-900 block">
+                        <span className="font-bold block">
                           دعوت‌نامه از طرف «{latestInvite.createdByName}» آماده ارسال است
                         </span>
-                        <span className="text-[11px] text-emerald-800 block">
+                        <span className="text-[11px] opacity-90 block">
                           برای: {latestInvite.invitedName || latestInvite.relation || 'عضو جدید'}
                         </span>
                       </div>
-                      <span className="font-mono font-extrabold text-emerald-800 bg-[var(--hy-surface)] px-2.5 py-1 rounded-md border border-emerald-200 text-[11px]" dir="ltr">
+                      <span className="font-mono font-extrabold text-[var(--hy-success-text)] bg-[var(--hy-surface)] px-2.5 py-1 rounded-lg border border-[var(--hy-success-border)] text-[11px]" dir="ltr">
                         {latestInvite.code}
                       </span>
                     </div>
 
                     <div
-                      className="p-2 rounded-lg bg-[var(--hy-surface)] border border-emerald-200 text-[11px] font-mono text-[var(--hy-text-muted)] break-all"
+                      className="p-2 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-success-border)] text-[11px] font-mono text-[var(--hy-text-muted)] break-all"
                       dir="ltr"
                     >
                       {getInviteUrl(latestInvite.code)}
@@ -1112,7 +1173,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCopyInvite('code', latestInvite)}
-                        className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[var(--hy-surface)] border border-emerald-200 text-emerald-900 font-semibold hover:bg-emerald-100 cursor-pointer"
+                        className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-success-border)] text-[var(--hy-success-text)] font-semibold hover:bg-[var(--hy-success-soft)] cursor-pointer whitespace-nowrap"
                       >
                         <Copy className="w-3.5 h-3.5" />
                         <span>{inviteCopied === 'code' ? 'کد کپی شد ✓' : 'کپی کد دعوت'}</span>
@@ -1120,7 +1181,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCopyInvite('link', latestInvite)}
-                        className="hy-btn-success flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-semibold cursor-pointer"
+                        className="hy-btn-success flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap"
                       >
                         <Link2 className="w-3.5 h-3.5" />
                         <span>{inviteCopied === 'link' ? 'لینک کپی شد ✓' : 'کپی لینک دعوت'}</span>
@@ -1144,7 +1205,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={handleShareMessenger}
-                              className="text-center py-1.5 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 font-semibold text-[11px] transition-colors"
+                              className="hy-badge-info text-center py-1.5 rounded-lg font-semibold text-[11px] transition-opacity hover:opacity-85 whitespace-nowrap"
                             >
                               ارسال در تلگرام
                             </a>
@@ -1153,7 +1214,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={handleShareMessenger}
-                              className="text-center py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-semibold text-[11px] transition-colors"
+                              className="hy-badge-success text-center py-1.5 rounded-lg font-semibold text-[11px] transition-opacity hover:opacity-85 whitespace-nowrap"
                             >
                               ارسال در بله (کپی + بازکردن)
                             </a>
@@ -1162,13 +1223,13 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={handleShareMessenger}
-                              className="text-center py-1.5 rounded-lg bg-green-100 hover:bg-green-200 text-green-900 font-semibold text-[11px] transition-colors"
+                              className="hy-badge-success text-center py-1.5 rounded-lg font-semibold text-[11px] transition-opacity hover:opacity-85 whitespace-nowrap"
                             >
                               ارسال در واتساپ
                             </a>
                           </div>
                           {messengerCopiedMsg && (
-                            <div className="text-[11px] font-semibold text-emerald-800 text-center">
+                            <div className="text-[11px] font-semibold text-[var(--hy-success-text)] text-center">
                               {messengerCopiedMsg}
                             </div>
                           )}
@@ -1220,7 +1281,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                             <button
                               type="button"
                               onClick={() => setInviteToDelete(inv)}
-                              className="p-1 text-[var(--hy-text-muted)] hover:text-rose-600 rounded cursor-pointer"
+                              className="p-1 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] rounded cursor-pointer transition-colors"
                               title="حذف"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1232,11 +1293,11 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   </div>
                 )}
 
-                <div className="flex justify-end pt-2 border-t border-stone-100">
+                <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
                   <button
                     type="button"
                     onClick={() => setIsInviteModalOpen(false)}
-                    className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                    className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
                   >
                     بستن
                   </button>
@@ -1245,13 +1306,13 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
             ) : inviteModalTab === 'direct_account' && !editingMember ? (
               <form onSubmit={handleDirectAccountRegisterSubmit} className="space-y-3.5">
                 {directRegError && (
-                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                  <div className="hy-alert-danger p-2.5 rounded-xl text-xs">
                     {directRegError}
                   </div>
                 )}
 
                 {directRegSuccess && (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1">
+                  <div className="hy-alert-success p-3 rounded-xl text-xs space-y-1">
                     <div className="font-bold">
                       حساب کاربری «{directRegSuccess.name}» با موفقیت ساخته شد ✓
                     </div>
@@ -1263,10 +1324,10 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                     آواتار عضو
                   </label>
-                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-stone-50 border border-stone-200">
+                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)]">
                     {STICKER_AVATARS.map((sticker) => (
                       <button
                         key={sticker}
@@ -1286,8 +1347,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
-                      نام و نام خانوادگی <span className="text-rose-500">*</span>
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                      نام و نام خانوادگی <span className="text-[var(--hy-danger)]">*</span>
                     </label>
                     <input
                       type="text"
@@ -1297,7 +1358,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       placeholder={focusedField === 'dirName' ? '' : 'سارا محمدی'}
                       value={directRegForm.name}
                       onChange={(e) => setDirectRegForm({ ...directRegForm, name: e.target.value })}
-                      className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                      className="hy-input w-full px-3 py-2 text-sm rounded-xl"
                     />
                   </div>
                   <RelationSelector
@@ -1309,8 +1370,8 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
-                      نام کاربری (انگلیسی) <span className="text-rose-500">*</span>
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                      نام کاربری (انگلیسی) <span className="text-[var(--hy-danger)]">*</span>
                     </label>
                     <input
                       type="text"
@@ -1323,27 +1384,27 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       onChange={(e) =>
                         setDirectRegForm({ ...directRegForm, username: e.target.value })
                       }
-                      className={`w-full px-3 py-2 text-sm border rounded-lg text-left font-mono ${
+                      className={`hy-input w-full px-3 py-2 text-sm rounded-xl text-left font-mono ${
                         directUsernameHasInvalidChars || directUsernameSameAsName
-                          ? 'border-rose-400 bg-rose-50/40'
-                          : 'border-stone-200'
+                          ? 'border-[var(--hy-danger)] bg-[var(--hy-danger-soft)]'
+                          : ''
                       }`}
                     />
                     {directUsernameHasInvalidChars && (
-                      <p className="text-[11px] text-rose-600 mt-1">
+                      <p className="text-[11px] text-[var(--hy-danger-text)] mt-1">
                         فقط حروف و اعداد انگلیسی (بدون فاصله یا حروف فارسی) مجاز است.
                       </p>
                     )}
                     {directUsernameSameAsName && (
-                      <p className="text-[11px] text-rose-600 mt-1">
+                      <p className="text-[11px] text-[var(--hy-danger-text)] mt-1">
                         نام کاربری باید با نام نمایشی متفاوت باشد.
                       </p>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
-                      رمز عبور اولیه <span className="text-rose-500">*</span>
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                      رمز عبور اولیه <span className="text-[var(--hy-danger)]">*</span>
                     </label>
                     <div className="relative">
                       <input
@@ -1358,12 +1419,12 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                         onChange={(e) =>
                           setDirectRegForm({ ...directRegForm, password: e.target.value })
                         }
-                        className="w-full pl-9 pr-3 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                        className="hy-input w-full pl-9 pr-3 py-2 text-sm rounded-xl text-left"
                       />
                       <button
                         type="button"
                         onClick={() => setShowDirectPassword(!showDirectPassword)}
-                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--hy-text-subtle)] hover:text-[var(--hy-text)] cursor-pointer"
                         title={showDirectPassword ? 'مخفی کردن رمز' : 'نمایش رمز'}
                       >
                         {showDirectPassword ? (
@@ -1378,7 +1439,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                       نقش دسترسی
                     </label>
                     <select
@@ -1387,7 +1448,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                         setDirectRegError('');
                         setDirectRegForm({ ...directRegForm, role: e.target.value as UserRole });
                       }}
-                      className="hy-input w-full px-3 py-2 text-xs rounded-lg cursor-pointer"
+                      className="hy-input w-full px-3 py-2 text-xs rounded-xl cursor-pointer"
                     >
                       <option value="admin">مدیر خانواده</option>
                       <option value="member">عضو خانواده</option>
@@ -1396,7 +1457,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                       شماره تماس (اختیاری)
                     </label>
                     <input
@@ -1409,17 +1470,17 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       onChange={(e) =>
                         setDirectRegForm({ ...directRegForm, phone: e.target.value })
                       }
-                      className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                      className="hy-input w-full px-3 py-2 text-sm rounded-xl text-left"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                     {directRegForm.role === 'admin' || directRegForm.role === 'owner' ? (
                       <>
-                        ایمیل مدیر <span className="text-rose-500">*</span>{' '}
-                        <span className="text-[11px] font-normal text-amber-800">
+                        ایمیل مدیر <span className="text-[var(--hy-danger)]">*</span>{' '}
+                        <span className="text-[11px] font-normal text-[var(--hy-warning-text)]">
                           (الزامی برای نقش مدیر)
                         </span>
                       </>
@@ -1439,32 +1500,32 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       setDirectRegError('');
                       setDirectRegForm({ ...directRegForm, email: e.target.value });
                     }}
-                    className={`w-full px-3 py-2 text-sm border rounded-lg text-left ${
+                    className={`hy-input w-full px-3 py-2 text-sm rounded-xl text-left ${
                       (directRegForm.role === 'admin' || directRegForm.role === 'owner') &&
                       !isValidEmailAddress(directRegForm.email)
-                        ? 'border-amber-400 bg-amber-50/30'
-                        : 'border-stone-200'
+                        ? 'border-[var(--hy-warning)] bg-[var(--hy-warning-soft)]'
+                        : ''
                     }`}
                   />
                   {(directRegForm.role === 'admin' || directRegForm.role === 'owner') && (
-                    <p className="text-[11px] text-stone-500 mt-1">
+                    <p className="text-[11px] text-[var(--hy-text-muted)] mt-1">
                       برای ارسال کد تایید امنیتی (پاک‌سازی داده‌ها و بازیابی رمز) ثبت ایمیل برای مدیر الزامی است.
                     </p>
                   )}
                 </div>
 
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-100">
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--hy-border)]">
                   <button
                     type="button"
                     onClick={() => setIsInviteModalOpen(false)}
-                    className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                    className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
                   >
                     بستن
                   </button>
                   <button
                     type="submit"
                     disabled={directRegLoading}
-                    className="hy-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-60 rounded-lg cursor-pointer"
+                    className="hy-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-60 rounded-xl cursor-pointer whitespace-nowrap"
                   >
                     {directRegLoading ? 'در حال ثبت...' : 'ایجاد حساب و افزودن عضو'}
                   </button>
@@ -1473,54 +1534,65 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
             ) : (
               <form onSubmit={handleInviteOrUpdateSubmit} className="space-y-4">
                 {memberFormError && (
-                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  <div className="hy-alert-danger p-2.5 rounded-xl text-xs flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--hy-danger)]" />
                     <span>{memberFormError}</span>
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                  <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1.5">
                     تصویر یا آواتار عضو خانواده
                   </label>
 
                   <div className="flex items-center gap-3 mb-3">
                     {memberForm.avatar &&
-                    !memberForm.avatar.startsWith('http') &&
-                    !memberForm.avatar.startsWith('/src') &&
-                    !memberForm.avatar.startsWith('data:') ? (
-                      <div className="w-14 h-14 rounded-2xl bg-amber-50 border-2 border-amber-300 flex items-center justify-center text-3xl shrink-0">
+                    !isImageAvatarValue(resolveBundledAssetUrl(memberForm.avatar)) ? (
+                      <div className="w-14 h-14 rounded-2xl bg-[var(--hy-primary-soft)] border-2 border-[var(--hy-primary)] flex items-center justify-center text-3xl shrink-0">
                         {memberForm.avatar}
                       </div>
                     ) : (
                       <img
                         src={
-                          memberForm.avatar ||
-                          '/src/assets/images/homeyar_user_avatar_1794470077347.jpg'
+                          resolveBundledAssetUrl(memberForm.avatar) || defaultUserAvatarImg
                         }
                         alt="پیش‌نمایش"
-                        className="w-14 h-14 rounded-2xl object-cover border-2 border-amber-300 shrink-0"
+                        className="w-14 h-14 rounded-2xl object-cover border-2 border-[var(--hy-primary)] shrink-0"
                       />
                     )}
 
-                    <div className="space-y-1">
-                      <span className="text-xs text-stone-600 block">
-                        استیکر دلخواه را انتخاب یا عکس آپلود کنید:
+                    <div className="space-y-1.5">
+                      <span className="text-xs text-[var(--hy-text-muted)] block">
+                        استیکر دلخواه را انتخاب یا با دوربین / فایل عکس بگذارید:
                       </span>
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg cursor-pointer">
-                        <Camera className="w-3.5 h-3.5" />
-                        <span>آپلود عکس</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="user"
-                          onChange={handleAvatarFileUpload}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsAvatarCameraOpen(true)}
+                          className="hy-btn-primary inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold rounded-xl cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>گرفتن عکس با دوربین</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => avatarFileInputRef.current?.click()}
+                          className="hy-btn-soft inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-medium rounded-xl cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>آپلود عکس</span>
+                        </button>
+                      </div>
+                      <input
+                        ref={avatarFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarFileUpload}
+                        className="hidden"
+                      />
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-stone-50 border border-stone-200">
+                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)]">
                     {STICKER_AVATARS.map((sticker) => (
                       <button
                         key={sticker}
@@ -1540,7 +1612,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
-                    نام و نام خانوادگی <span className="text-rose-500">*</span>
+                    نام و نام خانوادگی <span className="text-[var(--hy-danger)]">*</span>
                   </label>
                   <input
                     type="text"
@@ -1551,7 +1623,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                     placeholder={focusedField === 'memName' ? '' : 'سهراب رضایی'}
                     value={memberForm.name || ''}
                     onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
-                    className="hy-input w-full px-3.5 py-2 text-sm rounded-lg disabled:opacity-60"
+                    className="hy-input w-full px-3.5 py-2 text-sm rounded-xl disabled:opacity-60"
                   />
                   {editingMember && !isAdminOrOwner && (
                     <p className="text-[11px] text-[var(--hy-text-muted)] mt-1">
@@ -1580,7 +1652,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                         setMemberFormError('');
                         setMemberForm({ ...memberForm, role: e.target.value as UserRole });
                       }}
-                      className="hy-input w-full px-3.5 py-2 text-xs rounded-lg cursor-pointer disabled:opacity-60"
+                      className="hy-input w-full px-3.5 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-60"
                     >
                       {editingMember?.role === 'owner' && <option value="owner">مالک اصلی</option>}
                       <option value="admin">مدیر خانواده</option>
@@ -1592,7 +1664,7 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                       شماره موبایل
                     </label>
                     <input
@@ -1603,16 +1675,16 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                       placeholder={focusedField === 'memPhone' ? '' : '09123456789'}
                       value={memberForm.phone || ''}
                       onChange={(e) => setMemberForm({ ...memberForm, phone: e.target.value })}
-                      className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                      className="hy-input w-full px-3.5 py-2 text-sm rounded-xl text-left"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                       {memberForm.role === 'admin' || memberForm.role === 'owner' ? (
                         <>
-                          ایمیل <span className="text-rose-500">*</span>{' '}
-                          <span className="text-[10px] font-normal text-amber-800">
+                          ایمیل <span className="text-[var(--hy-danger)]">*</span>{' '}
+                          <span className="text-[10px] font-normal text-[var(--hy-warning-text)]">
                             (الزامی برای مدیر/مالک)
                           </span>
                         </>
@@ -1632,30 +1704,30 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                         setMemberFormError('');
                         setMemberForm({ ...memberForm, email: e.target.value });
                       }}
-                      className={`w-full px-3.5 py-2 text-sm border rounded-lg text-left ${
+                      className={`hy-input w-full px-3.5 py-2 text-sm rounded-xl text-left ${
                         (memberForm.role === 'admin' || memberForm.role === 'owner') &&
                         !isValidEmailAddress(memberForm.email || '')
-                          ? 'border-amber-400 bg-amber-50/30'
-                          : 'border-stone-200'
+                          ? 'border-[var(--hy-warning)] bg-[var(--hy-warning-soft)]'
+                          : ''
                       }`}
                     />
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-3 pt-4 border-t border-stone-100">
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--hy-border)]">
                   <button
                     type="button"
                     onClick={() => {
                       setIsInviteModalOpen(false);
                       setEditingMember(null);
                     }}
-                    className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                    className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
                   >
                     انصراف
                   </button>
                   <button
                     type="submit"
-                    className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                    className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
                   >
                     {editingMember ? 'ذخیره تغییرات مشخصات' : 'افزودن به لیست اعضا'}
                   </button>
@@ -1677,20 +1749,20 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
         >
           <form onSubmit={handleAdminResetPasswordSubmit} className="space-y-4">
             {resetError && (
-              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              <div className="hy-alert-danger p-2.5 rounded-xl text-xs">
                 {resetError}
               </div>
             )}
 
             {resetSuccessMsg && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs leading-relaxed">
+              <div className="hy-alert-success p-3 rounded-xl text-xs leading-relaxed">
                 {resetSuccessMsg}
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                نام کاربری ورود (انگلیسی) <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                نام کاربری ورود (انگلیسی) <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -1701,20 +1773,20 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                 placeholder={focusedField === 'resetId' ? '' : 'sara_mohammadi'}
                 value={resetIdentifier}
                 onChange={(e) => setResetIdentifier(e.target.value)}
-                className={`w-full px-3.5 py-2 text-sm border rounded-lg text-left font-mono ${
-                  resetUsernameHasInvalidChars ? 'border-rose-400 bg-rose-50/40' : 'border-stone-200'
+                className={`hy-input w-full px-3.5 py-2 text-sm rounded-xl text-left font-mono ${
+                  resetUsernameHasInvalidChars ? 'border-[var(--hy-danger)] bg-[var(--hy-danger-soft)]' : ''
                 }`}
               />
               {resetUsernameHasInvalidChars && (
-                <p className="text-[11px] text-rose-600 mt-1">
+                <p className="text-[11px] text-[var(--hy-danger-text)] mt-1">
                   فقط حروف و اعداد انگلیسی مجاز است.
                 </p>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                رمز عبور جدید <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                رمز عبور جدید <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <div className="relative">
                 <input
@@ -1727,12 +1799,12 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
                   placeholder={focusedField === 'resetPass' ? '' : '••••'}
                   value={resetNewPassword}
                   onChange={(e) => setResetNewPassword(e.target.value)}
-                  className="w-full pl-9 pr-3.5 py-2 text-sm border border-stone-200 rounded-lg text-left"
+                  className="hy-input w-full pl-9 pr-3.5 py-2 text-sm rounded-xl text-left"
                 />
                 <button
                   type="button"
                   onClick={() => setShowResetPassword(!showResetPassword)}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--hy-text-subtle)] hover:text-[var(--hy-text)] cursor-pointer"
                 >
                   {showResetPassword ? (
                     <EyeOff className="w-4 h-4" />
@@ -1743,18 +1815,18 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-stone-100">
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setMemberForPasswordReset(null)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 بستن
               </button>
               <button
                 type="submit"
                 disabled={resetLoading}
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-60 rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold disabled:opacity-60 rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {resetLoading ? 'در حال ذخیره...' : 'ثبت رمز عبور جدید'}
               </button>
@@ -1856,6 +1928,16 @@ export const FamilyModule: React.FC<FamilyModuleProps> = ({
           message={`آیا از حذف دسترسی «${memberToDelete.name}» به این خانه اطمینان دارید؟`}
         />
       )}
+
+      <CameraCaptureModal
+        isOpen={isAvatarCameraOpen}
+        onClose={() => setIsAvatarCameraOpen(false)}
+        title="گرفتن عکس پروفایل عضو خانواده"
+        description="چهره یا تصویر دلخواه را در کادر دوربین قرار دهید و عکس بگیرید"
+        defaultFacingMode="user"
+        onFallbackUpload={() => avatarFileInputRef.current?.click()}
+        onCapture={(dataUrl) => setMemberForm((prev) => ({ ...prev, avatar: dataUrl }))}
+      />
     </div>
   );
 };

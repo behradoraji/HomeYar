@@ -64,7 +64,7 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
     <div className="w-full">
       {label && (
         <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
-          {label} {required && <span className="text-rose-500">*</span>}
+          {label} {required && <span className="text-[var(--hy-danger)]">*</span>}
         </label>
       )}
 

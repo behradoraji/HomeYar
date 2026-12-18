@@ -94,9 +94,7 @@ export const SideNotificationPopup: React.FC<SideNotificationPopupProps> = ({
       aria-live="polite"
     >
       {permError && (
-        <div
-          className="pointer-events-auto rounded-2xl border border-amber-300 bg-amber-50 text-amber-950 shadow-xl p-3 text-[11px] space-y-2 leading-relaxed"
-        >
+        <div className="hy-alert-warning pointer-events-auto rounded-2xl shadow-xl p-3 text-[11px] space-y-2 leading-relaxed">
           <div className="flex items-start justify-between gap-2">
             <span className="font-semibold">{permError}</span>
             <button
@@ -132,17 +130,17 @@ export const SideNotificationPopup: React.FC<SideNotificationPopupProps> = ({
           notif.type === 'warranty_alert';
 
         const iconBoxClass = isDone
-          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          ? 'hy-badge-success'
           : isAlert
-            ? 'bg-rose-50 text-rose-700 border-rose-200'
+            ? 'hy-badge-danger'
             : isShopping
-              ? 'bg-amber-50 text-amber-800 border-amber-200'
-              : 'bg-stone-100 text-stone-700 border-stone-200';
+              ? 'hy-badge-warning'
+              : 'hy-badge-neutral';
 
         return (
           <div
             key={notif.id}
-            className="pointer-events-auto rounded-2xl backdrop-blur-md border shadow-xl p-3.5 text-xs transition-all animate-[fadeIn_0.2s_ease-out]"
+            className="pointer-events-auto relative overflow-hidden rounded-2xl backdrop-blur-md border shadow-xl p-3.5 text-xs transition-all animate-[fadeIn_0.2s_ease-out]"
             style={{
               backgroundColor: 'var(--hy-surface-elevated)',
               borderColor: 'var(--hy-border-strong)',
@@ -203,7 +201,7 @@ export const SideNotificationPopup: React.FC<SideNotificationPopupProps> = ({
                 </p>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[10px] font-mono" style={{ color: 'var(--hy-text-subtle)' }}>{notif.timestamp}</span>
+                  <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--hy-text-subtle)' }}>{notif.timestamp}</span>
 
                   <div className="flex items-center gap-2">
                     {notifPerm !== 'granted' && (
@@ -244,6 +242,12 @@ export const SideNotificationPopup: React.FC<SideNotificationPopupProps> = ({
                 </div>
               </div>
             </div>
+
+            <div
+              className="hy-countdown-bar absolute bottom-0 inset-x-0 h-[2px]"
+              style={{ backgroundColor: 'var(--hy-primary)' }}
+              aria-hidden="true"
+            />
           </div>
         );
       })}

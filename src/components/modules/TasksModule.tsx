@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   FamilyMember,
   TaskItem,
@@ -38,6 +38,7 @@ import {
   Wrench,
   Calendar,
   ArrowUpRight,
+  RotateCcw,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -195,6 +196,19 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
     };
   }, [focusTarget, tasks]);
 
+  const prefersReducedMotion = useReducedMotion();
+  const [transitioningTasks, setTransitioningTasks] = useState<
+    Record<string, 'completing' | 'restoring'>
+  >({});
+  const transitionTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const timers = transitionTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, []);
+
   const isAdminOrOwner = currentUserRole === 'owner' || currentUserRole === 'admin';
   const session = getAuthSession();
   const activeUserName =
@@ -204,15 +218,56 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
     '';
   const senderDisplayName = activeUserName || 'عضو خانواده';
 
+  const handleAnimatedTaskToggle = (task: TaskItem) => {
+    const userCanComplete = canUserCompleteTask(task, {
+      memberId: currentMemberId,
+      userName: activeUserName,
+    });
+
+    if (!task.isCompleted && !userCanComplete) {
+      onToggleTask(task.id);
+      return;
+    }
+    if (task.isCompleted && !userCanComplete && !isAdminOrOwner) {
+      onToggleTask(task.id);
+      return;
+    }
+
+    if (transitioningTasks[task.id]) return;
+
+    if (prefersReducedMotion) {
+      onToggleTask(task.id);
+      return;
+    }
+
+    const phase: 'completing' | 'restoring' = task.isCompleted ? 'restoring' : 'completing';
+    setTransitioningTasks((prev) => ({ ...prev, [task.id]: phase }));
+
+    const delayMs = phase === 'completing' ? 380 : 280;
+    transitionTimersRef.current[task.id] = window.setTimeout(() => {
+      onToggleTask(task.id);
+      setTransitioningTasks((prev) => {
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
+      delete transitionTimersRef.current[task.id];
+    }, delayMs);
+  };
+
   const pendingTasks = tasks.filter((t) => !t.isCompleted);
   const completedTasks = tasks.filter((t) => t.isCompleted);
-  const urgentTasksCount = pendingTasks.filter((t) => t.priority === 'high').length;
+  const urgentTasksCount = pendingTasks.filter(
+    (t) => t.priority === 'high' || t.priority === 'urgent'
+  ).length;
   const completionRate =
     tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0;
 
   const pendingShopping = shoppingItems.filter((s) => !s.isPurchased);
   const unpaidUtilities = utilities.filter((u) => u.paymentStatus !== 'paid');
-  const openMaintenance = maintenanceIssues.filter((m) => m.status !== 'completed');
+  const openMaintenance = maintenanceIssues.filter(
+    (m) => m.status !== 'completed' && m.status !== 'cancelled'
+  );
   const totalRelatedChoresCount =
     pendingShopping.length + openMaintenance.length + schedules.length + unpaidUtilities.length;
 
@@ -224,6 +279,9 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
     assignedToMemberId?: string;
   }) => {
     setEditingTask(null);
+    setSyncTaskToShopping(true);
+    setShopSyncQuantity(1);
+    setShopSyncUnit('عدد');
     setTaskForm({
       title: preset.title,
       assignedToMemberId: preset.assignedToMemberId || members[0]?.id || 'all',
@@ -236,6 +294,9 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
 
   const handleOpenAddTask = () => {
     setEditingTask(null);
+    setSyncTaskToShopping(true);
+    setShopSyncQuantity(1);
+    setShopSyncUnit('عدد');
     setTaskForm({
       title: '',
       assignedToMemberId: members[0]?.id || 'all',
@@ -520,7 +581,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
             <button
               type="button"
               onClick={handleOpenAddTask}
-              className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+              className="hy-btn-primary flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>تعریف وظیفه جدید</span>
@@ -529,16 +590,16 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
         </div>
 
         {/* Clean 4-Metric KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t" style={{ borderColor: 'var(--hy-border)' }}>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-[var(--hy-border)]">
           <div className="hy-card-muted p-3.5 rounded-xl flex items-center justify-between">
             <div>
               <div className="text-[11px] text-[var(--hy-text-muted)]">در دست اقدام</div>
-              <div className="text-lg font-bold tabular-nums mt-0.5" style={{ color: 'var(--hy-primary)' }}>
+              <div className="text-lg font-bold tabular-nums mt-0.5 text-[var(--hy-primary)]">
                 {toPersianDigits(pendingTasks.length)}{' '}
                 <span className="text-xs font-normal text-[var(--hy-text-muted)]">وظیفه</span>
               </div>
             </div>
-            <div className="hy-card w-9 h-9 rounded-lg flex items-center justify-center" style={{ color: 'var(--hy-primary)' }}>
+            <div className="hy-card w-9 h-9 rounded-lg flex items-center justify-center text-[var(--hy-primary)]">
               <ClipboardList className="w-4 h-4" />
             </div>
           </div>
@@ -546,12 +607,12 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
           <div className="hy-card-muted p-3.5 rounded-xl flex items-center justify-between">
             <div>
               <div className="text-[11px] text-[var(--hy-text-muted)]">تکمیل شده</div>
-              <div className="text-lg font-bold text-emerald-700 tabular-nums mt-0.5">
+              <div className="text-lg font-bold text-[var(--hy-success-text)] tabular-nums mt-0.5">
                 {toPersianDigits(completedTasks.length)}{' '}
                 <span className="text-xs font-normal text-[var(--hy-text-muted)]">مورد</span>
               </div>
             </div>
-            <div className="hy-card w-9 h-9 rounded-lg flex items-center justify-center text-emerald-700">
+            <div className="hy-card w-9 h-9 rounded-lg flex items-center justify-center text-[var(--hy-success)]">
               <CheckCheck className="w-4 h-4" />
             </div>
           </div>
@@ -559,113 +620,179 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
           <div className="hy-card-muted p-3.5 rounded-xl flex items-center justify-between">
             <div>
               <div className="text-[11px] text-[var(--hy-text-muted)]">فوری و مهم</div>
-              <div className="text-lg font-bold text-rose-700 tabular-nums mt-0.5">
+              <div className="text-lg font-bold text-[var(--hy-danger-text)] tabular-nums mt-0.5">
                 {toPersianDigits(urgentTasksCount)}{' '}
                 <span className="text-xs font-normal text-[var(--hy-text-muted)]">مورد</span>
               </div>
             </div>
-            <div className="hy-card w-9 h-9 rounded-lg flex items-center justify-center text-rose-600">
+            <div className="hy-card w-9 h-9 rounded-lg flex items-center justify-center text-[var(--hy-danger)]">
               <AlertCircle className="w-4 h-4" />
             </div>
           </div>
 
-          <div className="hy-card-muted p-3.5 rounded-xl flex items-center justify-between">
-            <div className="w-full">
+          <div className="hy-card-muted p-3.5 rounded-xl flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-[var(--hy-text-muted)]">
                 <span>نرخ انجام کارها</span>
                 <span className="font-bold text-[var(--hy-text)] tabular-nums">
                   {toPersianDigits(completionRate)}٪
                 </span>
               </div>
-              <div className="mt-2 h-2 rounded-full bg-stone-200 overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{ width: `${completionRate}%`, backgroundColor: 'var(--hy-primary)' }}
+              <div className="h-2 rounded-full bg-[var(--hy-border)] overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full"
+                  initial={false}
+                  animate={{ width: `${completionRate}%` }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 260, damping: 28 }
+                  }
+                  style={{
+                    backgroundColor:
+                      completionRate === 100 ? 'var(--hy-success)' : 'var(--hy-primary)',
+                  }}
                 />
               </div>
+              <div className="text-[10px] text-[var(--hy-text-subtle)] truncate tabular-nums">
+                {completionRate === 100 && tasks.length > 0
+                  ? 'همه کارهای ثبت‌شده تکمیل شدند'
+                  : `${toPersianDigits(completedTasks.length)} از ${toPersianDigits(tasks.length)} کار`}
+              </div>
+            </div>
+
+            <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+              <svg className="w-11 h-11 -rotate-90" viewBox="0 0 44 44" aria-hidden="true">
+                <circle
+                  cx="22"
+                  cy="22"
+                  r="17"
+                  fill="none"
+                  stroke="var(--hy-border)"
+                  strokeWidth="4"
+                />
+                <motion.circle
+                  cx="22"
+                  cy="22"
+                  r="17"
+                  fill="none"
+                  stroke={completionRate === 100 ? 'var(--hy-success)' : 'var(--hy-primary)'}
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  initial={false}
+                  animate={{ pathLength: Math.max(0.02, completionRate / 100) }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 220, damping: 26 }
+                  }
+                />
+              </svg>
+              <span className="absolute text-[10px] font-extrabold text-[var(--hy-text)] tabular-nums">
+                {toPersianDigits(completionRate)}٪
+              </span>
             </div>
           </div>
         </div>
       </div>
 
       {/* Confirmation Banner after assigning a task */}
-      {justAssignedTask && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5 text-emerald-900">
-            <Bell className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>
-              وظیفه <strong>«{justAssignedTask.title}»</strong> ثبت شد و اعلان برای{' '}
-              <strong>{justAssignedTask.assignedToMemberName}</strong> و اعضای خانه ارسال گردید.
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => openCourierWithLists([justAssignedTask.id], [], [])}
-              className="hy-btn-success flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>ارسال در پیام‌رسان</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setJustAssignedTask(null)}
-              className="px-2 py-1.5 text-emerald-700 hover:bg-emerald-100 rounded-lg cursor-pointer"
-            >
-              بستن
-            </button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {justAssignedTask && (
+          <motion.div
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="hy-alert-success p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2.5">
+              <Bell className="w-4 h-4 text-[var(--hy-success)] shrink-0" />
+              <span>
+                وظیفه <strong>«{justAssignedTask.title}»</strong> ثبت شد و اعلان برای{' '}
+                <strong>{justAssignedTask.assignedToMemberName}</strong> و اعضای خانه ارسال گردید.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openCourierWithLists([justAssignedTask.id], [], [])}
+                className="hy-btn-success flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>ارسال در پیام‌رسان</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setJustAssignedTask(null)}
+                className="px-2.5 py-1.5 text-[var(--hy-success-text)] hover:bg-[var(--hy-surface)] rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                بستن
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Unified Tabs: Active Tasks | Integrated Chores (Shopping/Repairs/Bills) | Completed Archive */}
-      <div className="flex items-center gap-2 overflow-x-auto border-b pb-1 text-xs font-semibold" style={{ borderColor: 'var(--hy-border)' }}>
-        <button
-          type="button"
-          onClick={() => setViewTab('active')}
-          className={`flex items-center gap-1.5 px-4 py-2 border-b-2 transition-all cursor-pointer shrink-0 ${
-            viewTab === 'active'
-              ? 'font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
-          }`}
-          style={
-            viewTab === 'active'
-              ? { borderColor: 'var(--hy-primary)', color: 'var(--hy-primary)' }
-              : undefined
-          }
-        >
-          <ClipboardList className="w-3.5 h-3.5" />
-          <span>وظایف فعال ({toPersianDigits(pendingTasks.length)})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setViewTab('related')}
-          className={`flex items-center gap-1.5 px-4 py-2 border-b-2 transition-all cursor-pointer shrink-0 ${
-            viewTab === 'related'
-              ? 'font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
-          }`}
-          style={
-            viewTab === 'related'
-              ? { borderColor: 'var(--hy-primary)', color: 'var(--hy-primary)' }
-              : undefined
-          }
-        >
-          <ListChecks className="w-3.5 h-3.5" />
-          <span>کارهای مرتبط خانه ({toPersianDigits(totalRelatedChoresCount)})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setViewTab('archive')}
-          className={`flex items-center gap-1.5 px-4 py-2 border-b-2 transition-all cursor-pointer shrink-0 ${
-            viewTab === 'archive'
-              ? 'border-emerald-700 text-emerald-700 font-bold'
-              : 'border-transparent text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
-          }`}
-        >
-          <Archive className="w-3.5 h-3.5" />
-          <span>آرشیو کارهای انجام شده ({toPersianDigits(completedTasks.length)})</span>
-        </button>
+      <div className="hy-segmented flex items-center gap-1.5 overflow-x-auto max-w-full p-1 rounded-xl text-xs font-semibold">
+        {(
+          [
+            {
+              id: 'active' as const,
+              label: `وظایف فعال (${toPersianDigits(pendingTasks.length)})`,
+              icon: ClipboardList,
+            },
+            {
+              id: 'related' as const,
+              label: `کارهای مرتبط خانه (${toPersianDigits(totalRelatedChoresCount)})`,
+              icon: ListChecks,
+            },
+            {
+              id: 'archive' as const,
+              label: `آرشیو کارهای انجام شده (${toPersianDigits(completedTasks.length)})`,
+              icon: Archive,
+            },
+          ]
+        ).map((tab) => {
+          const TabIcon = tab.icon;
+          const isActive = viewTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setViewTab(tab.id)}
+              className={`relative hy-segmented-btn flex items-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isActive ? 'text-[var(--hy-text)]' : ''
+              }`}
+              style={isActive ? { backgroundColor: 'transparent', boxShadow: 'none' } : undefined}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="tasksViewTabActivePill"
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 420, damping: 34 }
+                  }
+                  className="absolute inset-0 rounded-lg bg-[var(--hy-surface-elevated)] shadow-2xs"
+                />
+              )}
+              <TabIcon
+                className={`relative z-10 w-3.5 h-3.5 ${
+                  isActive && tab.id === 'archive' ? 'text-[var(--hy-success)]' : ''
+                }`}
+              />
+              <span
+                className={`relative z-10 ${
+                  isActive && tab.id === 'archive' ? 'text-[var(--hy-success-text)]' : ''
+                }`}
+              >
+                {tab.label}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       <AnimatePresence mode="wait" initial={false}>
@@ -680,26 +807,26 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
       {viewTab === 'related' ? (
         <div className="space-y-4">
           {totalRelatedChoresCount === 0 ? (
-            <div className="p-10 text-center rounded-2xl bg-white border border-stone-300/80 text-stone-400 text-xs space-y-2">
-              <CheckCheck className="w-9 h-9 mx-auto text-emerald-400" />
-              <div className="font-semibold text-stone-600">
+            <div className="hy-card p-10 text-center rounded-2xl text-[var(--hy-text-muted)] text-xs space-y-2">
+              <CheckCheck className="w-9 h-9 mx-auto text-[var(--hy-success)]" />
+              <div className="font-semibold text-[var(--hy-text)]">
                 همه کارهای مرتبط خانه (خرید، تعمیرات و قبوض) انجام شده‌اند.
               </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               {/* Pending Shopping Items */}
-              <div className="p-4 rounded-2xl bg-white border border-stone-300/80 shadow-xs space-y-3">
-                <div className="flex items-center justify-between pb-2.5 border-b border-stone-100">
-                  <div className="flex items-center gap-2 text-xs font-bold text-stone-900">
-                    <ShoppingCart className="w-4 h-4 text-amber-800" />
+              <div className="hy-card p-4 rounded-2xl space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[var(--hy-border)]">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[var(--hy-text)]">
+                    <ShoppingCart className="w-4 h-4 text-[var(--hy-primary)]" />
                     <span>اقلام در صف خرید ({toPersianDigits(pendingShopping.length)})</span>
                   </div>
                   {onNavigate && (
                     <button
                       type="button"
                       onClick={() => onNavigate('shopping')}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline cursor-pointer"
+                      className="flex items-center gap-1 text-[11px] font-semibold text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                     >
                       <span>بخش خرید</span>
                       <ArrowUpRight className="w-3 h-3" />
@@ -708,15 +835,15 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                 </div>
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {pendingShopping.length === 0 ? (
-                    <div className="text-[11px] text-stone-400 py-4 text-center">صف خرید خالی است</div>
+                    <div className="text-[11px] text-[var(--hy-text-subtle)] py-4 text-center">صف خرید خالی است</div>
                   ) : (
                     pendingShopping.map((item) => (
                       <div
                         key={item.id}
-                        className="p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 space-y-1.5 text-xs"
+                        className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-1.5 text-xs"
                       >
-                        <div className="font-semibold text-stone-900">{item.title}</div>
-                        <div className="text-[11px] text-stone-500">
+                        <div className="font-semibold text-[var(--hy-text)]">{item.title}</div>
+                        <div className="text-[11px] text-[var(--hy-text-muted)] tabular-nums">
                           مقدار: {toPersianDigits(item.quantity)} {item.unit}
                           {item.assignedMemberName ? ` · خریدار: ${item.assignedMemberName}` : ''}
                         </div>
@@ -731,7 +858,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                               assignedToMemberId: item.assignedMemberId,
                             })
                           }
-                          className="w-full py-1.5 rounded-lg bg-white border border-amber-200 hover:bg-amber-50 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
+                          className="hy-btn-soft w-full py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
                         >
                           + واگذاری به‌عنوان وظیفه
                         </button>
@@ -742,10 +869,10 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               </div>
 
               {/* Open Maintenance & Periodic Schedules */}
-              <div className="p-4 rounded-2xl bg-white border border-stone-300/80 shadow-xs space-y-3">
-                <div className="flex items-center justify-between pb-2.5 border-b border-stone-100">
-                  <div className="flex items-center gap-2 text-xs font-bold text-stone-900">
-                    <Wrench className="w-4 h-4 text-amber-800" />
+              <div className="hy-card p-4 rounded-2xl space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[var(--hy-border)]">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[var(--hy-text)]">
+                    <Wrench className="w-4 h-4 text-[var(--hy-primary)]" />
                     <span>
                       تعمیرات و سرویس دوره‌ای ({toPersianDigits(openMaintenance.length + schedules.length)})
                     </span>
@@ -754,7 +881,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => onNavigate('maintenance')}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline cursor-pointer"
+                      className="flex items-center gap-1 text-[11px] font-semibold text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                     >
                       <span>بخش تعمیرات</span>
                       <ArrowUpRight className="w-3 h-3" />
@@ -763,16 +890,16 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                 </div>
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {openMaintenance.length === 0 && schedules.length === 0 ? (
-                    <div className="text-[11px] text-stone-400 py-4 text-center">موردی ثبت نشده است</div>
+                    <div className="text-[11px] text-[var(--hy-text-subtle)] py-4 text-center">موردی ثبت نشده است</div>
                   ) : (
                     <>
                       {openMaintenance.map((issue) => (
                         <div
                           key={issue.id}
-                          className="p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 space-y-1.5 text-xs"
+                          className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-1.5 text-xs"
                         >
-                          <div className="font-semibold text-stone-900">{issue.title}</div>
-                          <div className="text-[11px] text-stone-500">
+                          <div className="font-semibold text-[var(--hy-text)]">{issue.title}</div>
+                          <div className="text-[11px] text-[var(--hy-text-muted)] tabular-nums">
                             {issue.assetName ? `${issue.assetName} · ` : ''}
                             تاریخ: {toPersianDigits(issue.reportedDate)}
                           </div>
@@ -786,7 +913,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                                 priority: issue.priority === 'high' ? 'high' : 'medium',
                               })
                             }
-                            className="w-full py-1.5 rounded-lg bg-white border border-amber-200 hover:bg-amber-50 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
+                            className="hy-btn-soft w-full py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
                           >
                             + تبدیل به وظیفه و واگذاری
                           </button>
@@ -795,13 +922,13 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                       {schedules.map((sched) => (
                         <div
                           key={sched.id}
-                          className="p-2.5 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-1.5 text-xs"
+                          className="hy-alert-warning p-2.5 rounded-xl space-y-1.5 text-xs"
                         >
-                          <div className="flex items-center gap-1.5 font-semibold text-stone-900">
-                            <Calendar className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                          <div className="flex items-center gap-1.5 font-semibold text-[var(--hy-text)]">
+                            <Calendar className="w-3.5 h-3.5 text-[var(--hy-warning)] shrink-0" />
                             <span>{sched.title}</span>
                           </div>
-                          <div className="text-[11px] text-stone-500">
+                          <div className="text-[11px] opacity-85 tabular-nums">
                             سررسید دوره: {toPersianDigits(sched.nextDueDate)}
                           </div>
                           <button
@@ -814,7 +941,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                                 priority: 'medium',
                               })
                             }
-                            className="w-full py-1.5 rounded-lg bg-white border border-amber-200 hover:bg-amber-50 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
+                            className="hy-btn-soft w-full py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
                           >
                             + واگذاری انجام سرویس
                           </button>
@@ -826,17 +953,17 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               </div>
 
               {/* Unpaid Utility Bills */}
-              <div className="p-4 rounded-2xl bg-white border border-stone-300/80 shadow-xs space-y-3">
-                <div className="flex items-center justify-between pb-2.5 border-b border-stone-100">
-                  <div className="flex items-center gap-2 text-xs font-bold text-stone-900">
-                    <Zap className="w-4 h-4 text-rose-600" />
+              <div className="hy-card p-4 rounded-2xl space-y-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[var(--hy-border)]">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[var(--hy-text)]">
+                    <Zap className="w-4 h-4 text-[var(--hy-danger)]" />
                     <span>قبوض منتظر پرداخت ({toPersianDigits(unpaidUtilities.length)})</span>
                   </div>
                   {onNavigate && (
                     <button
                       type="button"
                       onClick={() => onNavigate('services')}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline cursor-pointer"
+                      className="flex items-center gap-1 text-[11px] font-semibold text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                     >
                       <span>بخش قبوض</span>
                       <ArrowUpRight className="w-3 h-3" />
@@ -845,15 +972,15 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                 </div>
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {unpaidUtilities.length === 0 ? (
-                    <div className="text-[11px] text-stone-400 py-4 text-center">همه قبوض تسویه شده‌اند</div>
+                    <div className="text-[11px] text-[var(--hy-text-subtle)] py-4 text-center">همه قبوض تسویه شده‌اند</div>
                   ) : (
                     unpaidUtilities.map((bill) => (
                       <div
                         key={bill.id}
-                        className="p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 space-y-1.5 text-xs"
+                        className="p-2.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] space-y-1.5 text-xs"
                       >
-                        <div className="font-semibold text-stone-900">{bill.title}</div>
-                        <div className="text-[11px] text-stone-500 tabular-nums">
+                        <div className="font-semibold text-[var(--hy-text)]">{bill.title}</div>
+                        <div className="text-[11px] text-[var(--hy-text-muted)] tabular-nums">
                           {formatCurrency(bill.billAmount)} · مهلت: {toPersianDigits(bill.dueDate)}
                         </div>
                         <button
@@ -866,7 +993,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                               priority: 'high',
                             })
                           }
-                          className="w-full py-1.5 rounded-lg bg-white border border-amber-200 hover:bg-amber-50 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
+                          className="hy-btn-soft w-full py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
                         >
                           + واگذاری پرداخت قبض
                         </button>
@@ -926,8 +1053,8 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-stone-100">
-          <span className="text-[11px] text-stone-500 tabular-nums">
+        <div className="flex items-center justify-between pt-2 border-t border-[var(--hy-border)]">
+          <span className="text-[11px] text-[var(--hy-text-muted)] tabular-nums">
             {viewTab === 'active'
               ? `نمایش ${toPersianDigits(filteredTasks.length)} از ${toPersianDigits(pendingTasks.length)} وظیفه فعال`
               : `نمایش ${toPersianDigits(filteredTasks.length)} از ${toPersianDigits(completedTasks.length)} کار تکمیل‌شده`}
@@ -936,7 +1063,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
             <button
               type="button"
               onClick={() => openCourierWithLists(selectedTaskIds, [], [])}
-              className="hy-btn-primary flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold cursor-pointer"
+              className="hy-btn-primary flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold cursor-pointer whitespace-nowrap"
             >
               <Send className="w-3.5 h-3.5" />
               <span>ارسال {toPersianDigits(selectedTaskIds.length)} مورد به پیام‌رسان</span>
@@ -947,10 +1074,10 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
 
       {/* Connected Shopping & Supermarket Bridge Banner when filtering Shopping category */}
       {(filterCategory.includes('خرید') || filterCategory.includes('سوپرمارکت')) && (
-        <div className="p-4 rounded-2xl border border-amber-300 bg-amber-50/70 space-y-2.5 text-xs">
+        <div className="hy-alert-warning p-4 rounded-2xl space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-bold text-amber-950">
-              <ShoppingCart className="w-4 h-4 text-amber-800" />
+            <div className="flex items-center gap-2 font-bold">
+              <ShoppingCart className="w-4 h-4 text-[var(--hy-warning)]" />
               <span>
                 اتصال مستقیم دسته «{filterCategory}» به بخش خرید خانه ({toPersianDigits(pendingShopping.length)} قلم در صف خرید)
               </span>
@@ -959,7 +1086,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('shopping')}
-                className="hy-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                className="hy-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer whitespace-nowrap"
               >
                 <span>مدیریت کامل لیست خرید و انبارک</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -973,7 +1100,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                   key={s.id}
                   type="button"
                   onClick={() => onNavigate?.('shopping', { itemId: s.id, itemTitle: s.title })}
-                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-stone-800 hover:border-amber-500 text-[11px] font-medium cursor-pointer transition-colors"
+                  className="px-2.5 py-1 rounded-lg bg-[var(--hy-surface)] border border-[var(--hy-border)] text-[var(--hy-text)] hover:border-[var(--hy-primary)] text-[11px] font-medium cursor-pointer transition-colors"
                 >
                   {s.title} ({toPersianDigits(s.quantity)} {s.unit})
                 </button>
@@ -983,209 +1110,379 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
         </div>
       )}
 
-      {/* Tasks List */}
+      {/* Tasks List with Smooth Status & Completion Choreography */}
       <div className="space-y-2.5">
         {filteredTasks.length === 0 ? (
-          <div className="p-10 text-center rounded-2xl bg-white border border-stone-300/80 text-stone-400 text-xs space-y-3">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="hy-card p-10 text-center rounded-2xl text-[var(--hy-text-muted)] text-xs space-y-3"
+          >
             {viewTab === 'archive' ? (
               <>
-                <Archive className="w-9 h-9 mx-auto text-stone-300" />
-                <div className="font-semibold text-stone-600">
+                <Archive className="w-9 h-9 mx-auto text-[var(--hy-text-subtle)]" />
+                <div className="font-semibold text-[var(--hy-text)]">
                   هنوز هیچ کاری در آرشیو کارهای انجام شده ثبت نشده است.
                 </div>
-                <p className="text-[11px] text-stone-400">
-                  پس از زدن دکمه «انجام شد» روی هر وظیفه، به‌صورت خودکار به این بخش منتقل می‌شود.
+                <p className="text-[11px] text-[var(--hy-text-subtle)]">
+                  پس از زدن دکمه «انجام شد» روی هر وظیفه، با افکت تکمیل به‌صورت خودکار به این بخش منتقل می‌شود.
                 </p>
               </>
             ) : (
               <>
-                <ClipboardList className="w-9 h-9 mx-auto text-stone-300" />
-                <div className="font-semibold text-stone-600">
+                <CheckCheck className="w-9 h-9 mx-auto text-[var(--hy-success)]" />
+                <div className="font-semibold text-[var(--hy-text)]">
                   هیچ وظیفه فعالی برای این فیلتر وجود ندارد.
                 </div>
                 <button
                   type="button"
                   onClick={handleOpenAddTask}
-                  className="hy-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-semibold cursor-pointer"
+                  className="hy-btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>ثبت وظیفه جدید</span>
                 </button>
               </>
             )}
-          </div>
+          </motion.div>
         ) : (
-          filteredTasks.map((task) => {
-            const isSelectedForCourier = selectedTaskIds.includes(task.id);
-            const catColor =
-              taskCategoryColors[task.category || ''] ||
-              DEFAULT_TASK_CATEGORY_COLORS[task.category || ''] ||
-              '#b45309';
-            const userCanComplete = canUserCompleteTask(task, {
-              memberId: currentMemberId,
-              userName: activeUserName,
-            });
+          <AnimatePresence mode="popLayout" initial={false}>
+            {filteredTasks.map((task) => {
+              const isSelectedForCourier = selectedTaskIds.includes(task.id);
+              const catColor =
+                taskCategoryColors[task.category || ''] ||
+                DEFAULT_TASK_CATEGORY_COLORS[task.category || ''] ||
+                '#b45309';
+              const userCanComplete = canUserCompleteTask(task, {
+                memberId: currentMemberId,
+                userName: activeUserName,
+              });
+              const transitionPhase = transitioningTasks[task.id];
+              const isCompleting = transitionPhase === 'completing';
+              const isRestoring = transitionPhase === 'restoring';
+              const showCompletedAppearance =
+                (task.isCompleted && !isRestoring) || isCompleting;
+              const canToggleCheckCircle = !task.isCompleted
+                ? userCanComplete
+                : userCanComplete || isAdminOrOwner;
 
-            return (
-              <div
-                key={task.id}
-                id={`hy-task-${task.id}`}
-                className={`p-4 rounded-xl border bg-white shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
-                  highlightedTaskId === task.id
-                    ? 'border-[var(--hy-primary)] ring-2 ring-[var(--hy-primary)]/40 bg-amber-50/30'
-                    : isSelectedForCourier
-                      ? 'border-amber-500 ring-1 ring-amber-200'
-                      : task.isCompleted
-                        ? 'border-emerald-200 bg-emerald-50/20'
-                        : 'border-stone-300/80 hover:border-stone-400'
-                }`}
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => toggleTaskSelection(task.id)}
-                    className="mt-0.5 text-stone-400 hover:text-amber-800 cursor-pointer shrink-0"
-                    title="انتخاب برای ارسال در پیام‌رسان"
-                  >
-                    {isSelectedForCourier ? (
-                      <CheckSquare className="w-4 h-4 text-amber-800" />
-                    ) : (
-                      <Square className="w-4 h-4" />
-                    )}
-                  </button>
+              return (
+                <motion.div
+                  key={task.id}
+                  id={`hy-task-${task.id}`}
+                  layout={!prefersReducedMotion}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.985 }}
+                  animate={
+                    isCompleting && !prefersReducedMotion
+                      ? { opacity: 0.92, scale: 0.988, y: 0 }
+                      : isRestoring && !prefersReducedMotion
+                        ? { opacity: 0.92, scale: 1.008, y: 0 }
+                        : { opacity: 1, scale: 1, y: 0 }
+                  }
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : {
+                          opacity: 0,
+                          scale: 0.95,
+                          y: -8,
+                          transition: { duration: 0.2, ease: [0.16, 1, 0.3, 1] },
+                        }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : {
+                          layout: { type: 'spring', stiffness: 420, damping: 34 },
+                          duration: 0.22,
+                          ease: [0.16, 1, 0.3, 1],
+                        }
+                  }
+                  className={`hy-card hy-hover-row p-3.5 sm:p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors duration-200 ${
+                    highlightedTaskId === task.id
+                      ? 'border-[var(--hy-primary)] ring-2 ring-[var(--hy-primary)]/40 bg-[var(--hy-primary-soft)]'
+                      : isCompleting
+                        ? 'border-[var(--hy-success-border)] bg-[var(--hy-success-soft)]/80 shadow-xs'
+                        : isRestoring
+                          ? 'border-[var(--hy-primary-soft-border)] bg-[var(--hy-primary-soft)]/70'
+                          : isSelectedForCourier
+                            ? 'border-[var(--hy-primary)] ring-1 ring-[var(--hy-primary)]/30'
+                            : task.isCompleted
+                              ? 'border-[var(--hy-success-border)] bg-[var(--hy-success-soft)]/45'
+                              : ''
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
+                    {/* Messenger Multi-Select Checkbox */}
+                    <button
+                      type="button"
+                      onClick={() => toggleTaskSelection(task.id)}
+                      className="mt-1 p-1 -m-1 text-[var(--hy-text-subtle)] hover:text-[var(--hy-primary)] cursor-pointer shrink-0 transition-colors"
+                      title="انتخاب برای ارسال در پیام‌رسان"
+                      aria-label="انتخاب برای ارسال در پیام‌رسان"
+                    >
+                      {isSelectedForCourier ? (
+                        <CheckSquare className="w-4 h-4 text-[var(--hy-primary)]" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
 
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: catColor }}
-                      />
-                      <h4
-                        className={`text-sm font-semibold ${
-                          task.isCompleted ? 'text-stone-600' : 'text-stone-900'
+                    {/* Tactile Interactive Status Completion Ring */}
+                    <button
+                      type="button"
+                      onClick={() => handleAnimatedTaskToggle(task)}
+                      disabled={Boolean(transitionPhase)}
+                      title={
+                        !task.isCompleted
+                          ? userCanComplete
+                            ? 'علامت‌گذاری به‌عنوان انجام‌شده'
+                            : `مسئول انجام: ${task.assignedToMemberName}`
+                          : canToggleCheckCircle
+                            ? 'بازگردانی به لیست فعال'
+                            : 'تکمیل‌شده'
+                      }
+                      aria-label={
+                        !task.isCompleted ? 'علامت‌گذاری به‌عنوان انجام‌شده' : 'وضعیت انجام وظیفه'
+                      }
+                      className={`relative mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                        canToggleCheckCircle ? 'cursor-pointer' : 'cursor-default opacity-80'
+                      }`}
+                    >
+                      {/* Expanding celebratory ripple ring on completion */}
+                      {isCompleting && !prefersReducedMotion && (
+                        <motion.span
+                          initial={{ scale: 0.7, opacity: 0.8 }}
+                          animate={{ scale: 1.85, opacity: 0 }}
+                          transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+                          className="absolute inset-0 rounded-full border-2 border-[var(--hy-success)] pointer-events-none"
+                        />
+                      )}
+
+                      <motion.span
+                        animate={
+                          isCompleting && !prefersReducedMotion
+                            ? { scale: [1, 1.24, 1] }
+                            : isRestoring && !prefersReducedMotion
+                              ? { rotate: -180, scale: [1, 0.9, 1] }
+                              : { scale: 1, rotate: 0 }
+                        }
+                        transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                        className={`w-5 h-5 rounded-full flex items-center justify-center border-2 transition-colors duration-200 ${
+                          showCompletedAppearance
+                            ? 'border-[var(--hy-success)] bg-[var(--hy-success)] text-white'
+                            : 'bg-[var(--hy-surface)] hover:bg-[var(--hy-success-soft)]'
                         }`}
+                        style={
+                          !showCompletedAppearance
+                            ? { borderColor: catColor }
+                            : undefined
+                        }
                       >
-                        {task.title}
-                      </h4>
-                      {task.priority === 'high' && !task.isCompleted && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-bold border border-rose-200">
-                          فوری
+                        {showCompletedAppearance ? (
+                          <svg
+                            className="w-3 h-3"
+                            viewBox="0 0 14 14"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.3"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <motion.path
+                              d="M2.8 7.3L5.6 10.1L11.2 4.2"
+                              initial={isCompleting ? { pathLength: 0 } : { pathLength: 1 }}
+                              animate={{ pathLength: 1 }}
+                              transition={{
+                                duration: isCompleting && !prefersReducedMotion ? 0.22 : 0,
+                                ease: 'easeOut',
+                              }}
+                            />
+                          </svg>
+                        ) : (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full transition-transform duration-150"
+                            style={{ backgroundColor: catColor }}
+                          />
+                        )}
+                      </motion.span>
+                    </button>
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="relative inline-block max-w-full">
+                          <h4
+                            className={`text-sm font-semibold transition-colors duration-200 ${
+                              showCompletedAppearance
+                                ? 'text-[var(--hy-text-muted)]'
+                                : 'text-[var(--hy-text)]'
+                            }`}
+                          >
+                            {task.title}
+                          </h4>
+                          {/* Smooth Animated Strikethrough Sweep */}
+                          <motion.span
+                            aria-hidden="true"
+                            initial={false}
+                            animate={{
+                              scaleX: showCompletedAppearance ? 1 : 0,
+                              opacity: showCompletedAppearance ? 0.75 : 0,
+                            }}
+                            transition={
+                              prefersReducedMotion
+                                ? { duration: 0 }
+                                : { duration: 0.26, ease: [0.16, 1, 0.3, 1] }
+                            }
+                            className="pointer-events-none absolute inset-x-0 top-1/2 h-[1.5px] -translate-y-1/2 origin-right rounded-full bg-[var(--hy-success)]"
+                          />
                         </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-stone-500">
-                      <span>
-                        مسئول:{' '}
-                        <strong className="text-stone-700 font-medium">
-                          {task.assignedToMemberName}
-                        </strong>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">مهلت: {toPersianDigits(task.dueDate)}</span>
-                      {task.category && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-medium text-stone-700">{task.category}</span>
-                        </>
-                      )}
-                      {task.completedAt && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-emerald-700 font-medium tabular-nums">
-                            تکمیل‌شده در {toPersianDigits(task.completedAt)}
-                          </span>
-                        </>
-                      )}
+                        {(task.priority === 'high' || task.priority === 'urgent') &&
+                          !showCompletedAppearance && (
+                            <span className="hy-badge-danger text-[10px] px-1.5 py-0.5 rounded font-bold whitespace-nowrap">
+                              فوری
+                            </span>
+                          )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--hy-text-muted)]">
+                        <span>
+                          مسئول:{' '}
+                          <strong className="text-[var(--hy-text)] font-medium">
+                            {task.assignedToMemberName}
+                          </strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">مهلت: {toPersianDigits(task.dueDate)}</span>
+                        {task.category && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-[var(--hy-text)] inline-flex items-center gap-1">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: catColor }}
+                              />
+                              {task.category}
+                            </span>
+                          </>
+                        )}
+                        {task.completedAt && !isRestoring && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-[var(--hy-success-text)] font-medium tabular-nums">
+                              تکمیل‌شده در {toPersianDigits(task.completedAt)}
+                            </span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-                  {onNavigate &&
-                    (task.category?.includes('خرید') || task.category?.includes('سوپرمارکت')) && (
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('shopping', { itemTitle: task.title })}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
-                      >
-                        <ShoppingCart className="w-3 h-3" />
-                        <span>مشاهده در بخش خرید</span>
-                      </button>
-                    )}
-                  {!task.isCompleted ? (
-                    userCanComplete ? (
-                      <button
-                        type="button"
-                        onClick={() => onToggleTask(task.id)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition-colors cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>انجام شد</span>
-                      </button>
-                    ) : (
-                      <span
-                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-stone-50 text-stone-500 text-[11px] font-medium"
-                        title={`تکمیل این وظیفه فقط توسط مسئول آن (${task.assignedToMemberName}) مجاز است`}
-                      >
-                        <Lock className="w-3 h-3 text-stone-400" />
-                        <span>مسئول: {task.assignedToMemberName}</span>
-                      </span>
-                    )
-                  ) : (
-                    <div className="flex items-center gap-1.5">
-                      <span className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-[11px] font-bold">
-                        <CheckCheck className="w-3.5 h-3.5" />
-                        <span>انجام‌شده</span>
-                      </span>
-                      {(isAdminOrOwner || userCanComplete) && (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--hy-border)]/70">
+                    {onNavigate &&
+                      (task.category?.includes('خرید') || task.category?.includes('سوپرمارکت')) && (
                         <button
                           type="button"
-                          onClick={() => onToggleTask(task.id)}
-                          className="px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 text-stone-600 text-[11px] font-medium cursor-pointer"
+                          onClick={() => onNavigate('shopping', { itemTitle: task.title })}
+                          className="hy-btn-soft flex items-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap"
                         >
-                          بازگردانی به فعال
+                          <ShoppingCart className="w-3 h-3" />
+                          <span>مشاهده در بخش خرید</span>
                         </button>
                       )}
-                    </div>
-                  )}
+                    {!task.isCompleted ? (
+                      isCompleting ? (
+                        <motion.span
+                          initial={prefersReducedMotion ? false : { scale: 0.9, opacity: 0.7 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          className="hy-badge-success flex items-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-bold whitespace-nowrap"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          <span>تکمیل شد ✓</span>
+                        </motion.span>
+                      ) : userCanComplete ? (
+                        <button
+                          type="button"
+                          onClick={() => handleAnimatedTaskToggle(task)}
+                          className="hy-btn-success flex items-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>انجام شد</span>
+                        </button>
+                      ) : (
+                        <span
+                          className="hy-badge-neutral flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap"
+                          title={`تکمیل این وظیفه فقط توسط مسئول آن (${task.assignedToMemberName}) مجاز است`}
+                        >
+                          <Lock className="w-3 h-3 text-[var(--hy-text-subtle)]" />
+                          <span>مسئول: {task.assignedToMemberName}</span>
+                        </span>
+                      )
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        {isRestoring ? (
+                          <span className="hy-badge-primary flex items-center gap-1.5 px-3 py-2 sm:py-1 rounded-xl text-[11px] font-bold whitespace-nowrap">
+                            <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                            <span>در حال بازگردانی...</span>
+                          </span>
+                        ) : (
+                          <>
+                            <span className="hy-badge-success flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-xl text-[11px] font-bold whitespace-nowrap">
+                              <CheckCheck className="w-3.5 h-3.5" />
+                              <span>انجام‌شده</span>
+                            </span>
+                            {(isAdminOrOwner || userCanComplete) && (
+                              <button
+                                type="button"
+                                onClick={() => handleAnimatedTaskToggle(task)}
+                                className="px-3 py-2 sm:px-2.5 sm:py-1 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface)] hover:bg-[var(--hy-surface-muted)] text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors"
+                              >
+                                بازگردانی به فعال
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
 
-                  {isAdminOrOwner && (
+                    {isAdminOrOwner && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditTask(task)}
+                        className="hy-icon-btn p-2.5 sm:p-2 rounded-xl transition-colors cursor-pointer"
+                        title="ویرایش وظیفه"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => handleOpenEditTask(task)}
-                      className="p-2 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
-                      title="ویرایش وظیفه"
+                      onClick={() => {
+                        setCourierRecipient(task.assignedToMemberName);
+                        openCourierWithLists([task.id], [], []);
+                      }}
+                      className="hy-icon-btn p-2.5 sm:p-2 rounded-xl transition-colors cursor-pointer"
+                      title="اشتراک‌گذاری در پیام‌رسان"
                     >
-                      <Edit2 className="w-3.5 h-3.5" />
+                      <Share2 className="w-3.5 h-3.5" />
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCourierRecipient(task.assignedToMemberName);
-                      openCourierWithLists([task.id], [], []);
-                    }}
-                    className="p-2 text-stone-500 hover:text-amber-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
-                    title="اشتراک‌گذاری در پیام‌رسان"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                  </button>
-
-                  {isAdminOrOwner && (
-                    <button
-                      type="button"
-                      onClick={() => setTaskToDelete(task)}
-                      className="p-2 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                      title="حذف وظیفه"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })
+                    {isAdminOrOwner && (
+                      <button
+                        type="button"
+                        onClick={() => setTaskToDelete(task)}
+                        className="p-2.5 sm:p-2 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] hover:bg-[var(--hy-danger-soft)] rounded-xl transition-colors cursor-pointer"
+                        title="حذف وظیفه"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
         )}
       </div>
         </>
@@ -1207,8 +1504,8 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
         >
           <form onSubmit={handleTaskSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                عنوان وظیفه <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
+                عنوان وظیفه <span className="text-[var(--hy-danger)]">*</span>
               </label>
               <input
                 type="text"
@@ -1218,19 +1515,19 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                 placeholder={focusedField === 'taskTitle' ? '' : 'مثال: خرید شوینده، سرویس پکیج'}
                 value={taskForm.title || ''}
                 onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-hidden focus:border-stone-400"
+                className="hy-input w-full px-3.5 py-2 text-sm rounded-xl"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   دسته‌بندی وظیفه
                 </label>
                 <select
                   value={taskForm.category}
                   onChange={(e) => setTaskForm({ ...taskForm, category: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3 py-2 text-xs rounded-xl cursor-pointer"
                 >
                   {taskCategories.map((cat) => (
                     <option key={cat} value={cat}>
@@ -1241,7 +1538,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   مسئول انجام کار
                 </label>
                 <select
@@ -1249,7 +1546,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                   onChange={(e) =>
                     setTaskForm({ ...taskForm, assignedToMemberId: e.target.value })
                   }
-                  className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3 py-2 text-xs rounded-xl cursor-pointer"
                 >
                   <option value="all">همه اعضای خانواده</option>
                   {members.map((m) => (
@@ -1272,7 +1569,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--hy-text)] mb-1">
                   اولویت انجام
                 </label>
                 <select
@@ -1280,7 +1577,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                   onChange={(e) =>
                     setTaskForm({ ...taskForm, priority: e.target.value as PriorityLevel })
                   }
-                  className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3 py-2 text-xs rounded-xl cursor-pointer"
                 >
                   <option value="low">عادی (پایین)</option>
                   <option value="medium">متوسط</option>
@@ -1292,36 +1589,36 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
             {!editingTask &&
               onAddShoppingItem &&
               (taskForm.category?.includes('خرید') || taskForm.category?.includes('سوپرمارکت')) && (
-                <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5 text-xs">
-                  <label className="flex items-center gap-2 font-semibold text-amber-950 cursor-pointer">
+                <div className="hy-alert-warning p-3 rounded-xl space-y-2.5 text-xs">
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
                     <input
                       type="checkbox"
                       checked={syncTaskToShopping}
                       onChange={(e) => setSyncTaskToShopping(e.target.checked)}
-                      className="rounded accent-amber-700"
+                      className="rounded accent-[var(--hy-primary)]"
                     />
                     <span>افزودن هم‌زمان این مورد به صف «لیست خرید خانه»</span>
                   </label>
                   {syncTaskToShopping && (
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[11px] text-amber-900 mb-1">مقدار / تعداد</label>
+                        <label className="block text-[11px] opacity-90 mb-1">مقدار / تعداد</label>
                         <input
                           type="number"
                           min={1}
                           value={shopSyncQuantity}
                           onChange={(e) => setShopSyncQuantity(Math.max(1, Number(e.target.value) || 1))}
-                          className="w-full px-2.5 py-1.5 text-xs border border-amber-200 rounded-lg bg-white"
+                          className="hy-input w-full px-2.5 py-1.5 text-xs rounded-lg"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-amber-900 mb-1">واحد</label>
+                        <label className="block text-[11px] opacity-90 mb-1">واحد</label>
                         <input
                           type="text"
                           value={shopSyncUnit}
                           onChange={(e) => setShopSyncUnit(e.target.value)}
                           placeholder="عدد / کیلو / بسته"
-                          className="w-full px-2.5 py-1.5 text-xs border border-amber-200 rounded-lg bg-white"
+                          className="hy-input w-full px-2.5 py-1.5 text-xs rounded-lg"
                         />
                       </div>
                     </div>
@@ -1329,28 +1626,28 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                 </div>
               )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-stone-100">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => {
                   setIsTaskModalOpen(false);
                   setEditingTask(null);
                 }}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 انصراف
               </button>
               <button
                 type="button"
                 onClick={() => saveOrCreateTask(true)}
-                className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 rounded-lg cursor-pointer"
+                className="hy-btn-soft flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>{editingTask ? 'ذخیره و ارسال در پیام‌رسان' : 'ثبت و ارسال در پیام‌رسان'}</span>
               </button>
               <button
                 type="submit"
-                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-lg cursor-pointer"
+                className="hy-btn-primary px-5 py-2 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {editingTask ? 'ذخیره تغییرات' : 'ثبت وظیفه'}
               </button>
@@ -1377,23 +1674,23 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                 placeholder={focusedField === 'newCatInput' ? '' : 'نام دسته‌بندی جدید'}
                 value={newCatInput}
                 onChange={(e) => setNewCatInput(e.target.value)}
-                className="grow px-3 py-1.5 text-xs border border-stone-200 rounded-lg focus:outline-hidden"
+                className="hy-input grow px-3 py-1.5 text-xs rounded-xl"
               />
               <button
                 type="submit"
-                className="hy-btn-primary px-3.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer shrink-0"
+                className="hy-btn-primary px-3.5 py-1.5 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
               >
                 افزودن
               </button>
             </form>
 
-            <div className="space-y-2.5 max-h-72 overflow-y-auto divide-y divide-stone-100">
+            <div className="space-y-2.5 max-h-72 overflow-y-auto divide-y divide-[var(--hy-border)]">
               {taskCategories.map((cat) => {
                 const currentColor =
                   taskCategoryColors[cat] || DEFAULT_TASK_CATEGORY_COLORS[cat] || '#b45309';
                 return (
                   <div key={cat} className="pt-2.5 first:pt-0 space-y-2">
-                    <div className="flex items-center justify-between text-xs text-stone-800">
+                    <div className="flex items-center justify-between text-xs text-[var(--hy-text)]">
                       <div className="flex items-center gap-2">
                         <span
                           className="w-3 h-3 rounded-full shrink-0"
@@ -1405,7 +1702,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteCategory(cat)}
-                          className="p-1 text-stone-400 hover:text-rose-600 rounded cursor-pointer"
+                          className="p-1 text-[var(--hy-text-subtle)] hover:text-[var(--hy-danger)] rounded-lg cursor-pointer transition-colors"
                           title="حذف دسته‌بندی"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1422,7 +1719,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                           title={swatch.labelFa}
                           className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${
                             currentColor === swatch.hex
-                              ? 'ring-2 ring-offset-1 ring-stone-900 scale-110'
+                              ? 'ring-2 ring-offset-1 ring-[var(--hy-text)] scale-110'
                               : 'hover:scale-105'
                           }`}
                           style={{ backgroundColor: swatch.hex }}
@@ -1434,11 +1731,11 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               })}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-stone-100">
+            <div className="flex justify-end pt-2 border-t border-[var(--hy-border)]">
               <button
                 type="button"
                 onClick={() => setIsCategoryManagerOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-700 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 بستن
               </button>
@@ -1459,13 +1756,13 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[var(--hy-text)] mb-1">
                   مخاطب یا گیرنده پیام
                 </label>
                 <select
                   value={courierRecipient}
                   onChange={(e) => setCourierRecipient(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white cursor-pointer"
+                  className="hy-input w-full px-3 py-2 rounded-xl cursor-pointer"
                 >
                   <option value="همه اعضای خانواده">همه اعضای خانواده</option>
                   {members.map((m) => (
@@ -1476,7 +1773,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[var(--hy-text)] mb-1">
                   یادداشت کوتاه (اختیاری)
                 </label>
                 <input
@@ -1486,17 +1783,17 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                   onFocus={() => setFocusedField('courierNote')}
                   onBlur={() => setFocusedField(null)}
                   placeholder={focusedField === 'courierNote' ? '' : 'توضیح کوتاه...'}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white"
+                  className="hy-input w-full px-3 py-2 rounded-xl"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               {/* Tasks Selection */}
-              <div className="p-3 rounded-xl border border-stone-200 bg-stone-50/60 space-y-2">
-                <div className="flex items-center justify-between font-bold text-stone-800">
+              <div className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] space-y-2">
+                <div className="flex items-center justify-between font-bold text-[var(--hy-text)]">
                   <span className="flex items-center gap-1.5">
-                    <ListChecks className="w-3.5 h-3.5 text-amber-800" />
+                    <ListChecks className="w-3.5 h-3.5 text-[var(--hy-primary)]" />
                     <span>وظایف ({toPersianDigits(selectedTaskIds.length)})</span>
                   </span>
                   <button
@@ -1506,27 +1803,27 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                         selectedTaskIds.length === tasks.length ? [] : tasks.map((t) => t.id)
                       )
                     }
-                    className="text-[10px] text-amber-800 hover:underline cursor-pointer"
+                    className="text-[10px] text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                   >
                     {selectedTaskIds.length === tasks.length ? 'لغو همه' : 'انتخاب همه'}
                   </button>
                 </div>
                 <div className="max-h-36 overflow-y-auto space-y-1">
                   {tasks.length === 0 ? (
-                    <div className="text-[11px] text-stone-400 py-2">وظیفه‌ای ثبت نشده</div>
+                    <div className="text-[11px] text-[var(--hy-text-subtle)] py-2">وظیفه‌ای ثبت نشده</div>
                   ) : (
                     tasks.map((t) => (
                       <label
                         key={t.id}
-                        className="flex items-start gap-2 p-1.5 rounded-lg hover:bg-white cursor-pointer"
+                        className="flex items-start gap-2 p-1.5 rounded-lg hover:bg-[var(--hy-surface)] cursor-pointer transition-colors"
                       >
                         <input
                           type="checkbox"
                           checked={selectedTaskIds.includes(t.id)}
                           onChange={() => toggleTaskSelection(t.id)}
-                          className="mt-0.5 rounded border-stone-300 accent-amber-800"
+                          className="mt-0.5 rounded border-[var(--hy-border)] accent-[var(--hy-primary)]"
                         />
-                        <span className="text-[11px] text-stone-700 leading-snug">{t.title}</span>
+                        <span className="text-[11px] text-[var(--hy-text)] leading-snug">{t.title}</span>
                       </label>
                     ))
                   )}
@@ -1534,10 +1831,10 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               </div>
 
               {/* Shopping Selection */}
-              <div className="p-3 rounded-xl border border-stone-200 bg-stone-50/60 space-y-2">
-                <div className="flex items-center justify-between font-bold text-stone-800">
+              <div className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] space-y-2">
+                <div className="flex items-center justify-between font-bold text-[var(--hy-text)]">
                   <span className="flex items-center gap-1.5">
-                    <ShoppingCart className="w-3.5 h-3.5 text-emerald-700" />
+                    <ShoppingCart className="w-3.5 h-3.5 text-[var(--hy-success)]" />
                     <span>لیست خرید ({toPersianDigits(selectedShoppingIds.length)})</span>
                   </span>
                   <button
@@ -1549,27 +1846,27 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                           : pendingShopping.map((s) => s.id)
                       )
                     }
-                    className="text-[10px] text-amber-800 hover:underline cursor-pointer"
+                    className="text-[10px] text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                   >
                     {selectedShoppingIds.length === pendingShopping.length ? 'لغو همه' : 'در انتظارها'}
                   </button>
                 </div>
                 <div className="max-h-36 overflow-y-auto space-y-1">
                   {pendingShopping.length === 0 ? (
-                    <div className="text-[11px] text-stone-400 py-2">لیست خرید در انتظار خالی است</div>
+                    <div className="text-[11px] text-[var(--hy-text-subtle)] py-2">لیست خرید در انتظار خالی است</div>
                   ) : (
                     pendingShopping.map((s) => (
                       <label
                         key={s.id}
-                        className="flex items-start gap-2 p-1.5 rounded-lg hover:bg-white cursor-pointer"
+                        className="flex items-start gap-2 p-1.5 rounded-lg hover:bg-[var(--hy-surface)] cursor-pointer transition-colors"
                       >
                         <input
                           type="checkbox"
                           checked={selectedShoppingIds.includes(s.id)}
                           onChange={() => toggleShoppingSelection(s.id)}
-                          className="mt-0.5 rounded border-stone-300 accent-amber-800"
+                          className="mt-0.5 rounded border-[var(--hy-border)] accent-[var(--hy-primary)]"
                         />
-                        <span className="text-[11px] text-stone-700 leading-snug">
+                        <span className="text-[11px] text-[var(--hy-text)] leading-snug">
                           {s.title} ({toPersianDigits(s.quantity)} {s.unit})
                         </span>
                       </label>
@@ -1579,10 +1876,10 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               </div>
 
               {/* Bills Selection */}
-              <div className="p-3 rounded-xl border border-stone-200 bg-stone-50/60 space-y-2">
-                <div className="flex items-center justify-between font-bold text-stone-800">
+              <div className="p-3 rounded-xl border border-[var(--hy-border)] bg-[var(--hy-surface-muted)] space-y-2">
+                <div className="flex items-center justify-between font-bold text-[var(--hy-text)]">
                   <span className="flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-rose-600" />
+                    <Zap className="w-3.5 h-3.5 text-[var(--hy-danger)]" />
                     <span>قبوض ({toPersianDigits(selectedUtilityIds.length)})</span>
                   </span>
                   <button
@@ -1594,27 +1891,27 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                           : unpaidUtilities.map((u) => u.id)
                       )
                     }
-                    className="text-[10px] text-amber-800 hover:underline cursor-pointer"
+                    className="text-[10px] text-[var(--hy-primary)] hover:underline cursor-pointer whitespace-nowrap"
                   >
                     {selectedUtilityIds.length === unpaidUtilities.length ? 'لغو همه' : 'همه سررسیدها'}
                   </button>
                 </div>
                 <div className="max-h-36 overflow-y-auto space-y-1">
                   {unpaidUtilities.length === 0 ? (
-                    <div className="text-[11px] text-stone-400 py-2">قبض پرداخت‌نشده ندارید</div>
+                    <div className="text-[11px] text-[var(--hy-text-subtle)] py-2">قبض پرداخت‌نشده ندارید</div>
                   ) : (
                     unpaidUtilities.map((u) => (
                       <label
                         key={u.id}
-                        className="flex items-start gap-2 p-1.5 rounded-lg hover:bg-white cursor-pointer"
+                        className="flex items-start gap-2 p-1.5 rounded-lg hover:bg-[var(--hy-surface)] cursor-pointer transition-colors"
                       >
                         <input
                           type="checkbox"
                           checked={selectedUtilityIds.includes(u.id)}
                           onChange={() => toggleUtilitySelection(u.id)}
-                          className="mt-0.5 rounded border-stone-300 accent-amber-800"
+                          className="mt-0.5 rounded border-[var(--hy-border)] accent-[var(--hy-primary)]"
                         />
-                        <span className="text-[11px] text-stone-700 leading-snug">
+                        <span className="text-[11px] text-[var(--hy-text)] leading-snug">
                           {u.title} ({toPersianDigits(u.dueDate)})
                         </span>
                       </label>
@@ -1626,13 +1923,13 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
 
             {/* Unified Preview */}
             <div>
-              <div className="flex items-center justify-between text-[11px] text-stone-500 mb-1">
+              <div className="flex items-center justify-between text-[11px] text-[var(--hy-text-muted)] mb-1">
                 <span>پیش‌نمایش پیام:</span>
-                <span className="font-semibold text-amber-900">
+                <span className="font-semibold text-[var(--hy-primary)] tabular-nums">
                   تعداد کل موارد: {toPersianDigits(totalCourierSelectedCount)}
                 </span>
               </div>
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs whitespace-pre-wrap text-stone-800 leading-relaxed max-h-40 overflow-y-auto">
+              <div className="p-3.5 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] text-xs whitespace-pre-wrap text-[var(--hy-text)] leading-relaxed max-h-40 overflow-y-auto">
                 {courierMessage}
               </div>
             </div>
@@ -1647,7 +1944,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                   setShareCopiedToast(true);
                   setTimeout(() => setShareCopiedToast(false), 3000);
                 }}
-                className="flex items-center justify-center gap-2 p-2.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition-colors"
+                className="hy-badge-info flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-opacity hover:opacity-85 whitespace-nowrap"
               >
                 <span>تلگرام</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -1662,7 +1959,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                   setShareCopiedToast(true);
                   setTimeout(() => setShareCopiedToast(false), 3000);
                 }}
-                className="flex items-center justify-center gap-2 p-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition-colors"
+                className="hy-badge-success flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-opacity hover:opacity-85 whitespace-nowrap"
               >
                 <span>بله (Bale)</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -1677,7 +1974,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
                   setShareCopiedToast(true);
                   setTimeout(() => setShareCopiedToast(false), 3000);
                 }}
-                className="flex items-center justify-center gap-2 p-2.5 rounded-xl border border-green-200 bg-green-50 hover:bg-green-100 text-green-900 text-xs font-semibold transition-colors"
+                className="hy-badge-success flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-opacity hover:opacity-85 whitespace-nowrap"
               >
                 <span>واتساپ</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -1687,9 +1984,9 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
             <button
               type="button"
               onClick={handleCopyCourierMessage}
-              className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-800 text-xs font-semibold transition-colors cursor-pointer"
+              className="hy-btn-soft w-full flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Copy className="w-3.5 h-3.5 text-stone-500" />
+              <Copy className="w-3.5 h-3.5" />
               <span>{shareCopiedToast ? 'متن با موفقیت کپی شد — در پیام‌رسان Paste کنید ✓' : 'کپی متن پیام'}</span>
             </button>
 
@@ -1697,7 +1994,7 @@ export const TasksModule: React.FC<TasksModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCourierModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--hy-text-muted)] hover:text-[var(--hy-text)] bg-[var(--hy-surface-muted)] border border-[var(--hy-border)] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 بستن
               </button>

@@ -19,6 +19,9 @@ export interface Home {
 export interface FamilyMember {
   id: string;
   homeId: string;
+  userId?: string;
+  uid?: string;
+  username?: string;
   name: string;
   relation: string; // e.g. همسر، فرزند، مادر، پدر، هم‌خانه
   role: UserRole;
@@ -251,6 +254,7 @@ export interface AppNotification {
   targetModule?: NavigationModule;
   targetItemId?: string;
   timestamp: string;
+  isRead?: boolean;
   type:
     | 'task_completed'
     | 'task_assigned'
@@ -465,7 +469,8 @@ export interface AssistantAction {
     | 'create_maintenance'
     | 'set_budget'
     | 'create_recurring'
-    | 'create_calendar_note';
+    | 'create_calendar_note'
+    | 'create_member';
   task?: {
     title: string;
     priority?: PriorityLevel;
@@ -516,6 +521,15 @@ export interface AssistantAction {
     dayOffset?: number;
     eventTitle: string;
     note: string;
+  };
+  member?: {
+    name: string;
+    relation?: string;
+    role?: UserRole;
+    phone?: string;
+    email?: string;
+    username?: string;
+    password?: string;
   };
 }
 
@@ -603,6 +617,11 @@ export interface NotificationSettings {
   tone: NotificationSoundTone;
 }
 
+export interface SecuritySettings {
+  idleLogoutMinutes: number; // 0 = disabled
+  idleWarningSeconds: number; // default 30 seconds warning before logout
+}
+
 export type CategoryColorScope = 'finance' | 'tasks' | 'shopping' | 'assets';
 
 export interface UserAccount {
@@ -638,3 +657,62 @@ export interface InviteToken {
   createdAt: string;
   redeemedCount: number;
 }
+
+export type AiEndpointCategory = 'chat' | 'scan' | 'tts';
+
+export interface HomeAiQuotaConfig {
+  dailyRequestLimit: number;
+  monthlyRequestLimit: number;
+  dailyTokenLimit: number;
+  monthlyTokenLimit: number;
+  chatDailyLimit: number;
+  scanDailyLimit: number;
+  ttsDailyLimit: number;
+  updatedAt?: string;
+  updatedByUserId?: string;
+}
+
+export interface AiCategoryUsageBucket {
+  requests: number;
+  geminiCalls: number;
+  cachedHits: number;
+  localFallbacks: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface AiUsageUserSummary {
+  userId: string;
+  name?: string;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  lastUsedAt: string;
+}
+
+export interface AiUsagePeriodBucket {
+  requests: number;
+  geminiCalls: number;
+  cachedHits: number;
+  inputTokens: number;
+  outputTokens: number;
+  byCategory: Record<AiEndpointCategory, AiCategoryUsageBucket>;
+  byUser: Record<string, Omit<AiUsageUserSummary, 'userId'>>;
+}
+
+export interface HomeAiUsageResponse {
+  success: boolean;
+  homeId: string;
+  canEditQuota: boolean;
+  dateKey: string;
+  monthKey: string;
+  quota: HomeAiQuotaConfig;
+  daily: AiUsagePeriodBucket;
+  monthly: AiUsagePeriodBucket;
+  rateLimits: {
+    chat: { userPerMinute: number; homePerMinute: number };
+    scan: { userPerMinute: number; homePerMinute: number };
+    tts: { userPerMinute: number; homePerMinute: number };
+  };
+}
+

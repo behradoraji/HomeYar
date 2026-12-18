@@ -28,7 +28,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       <div className="flex items-start gap-3 py-2">
         <div
           className={`p-2.5 rounded-xl shrink-0 ${
-            danger ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-600'
+            danger ? 'hy-badge-danger' : 'hy-badge-warning'
           }`}
         >
           <AlertTriangle className="w-5 h-5" />
@@ -52,10 +52,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onConfirm();
             onClose();
           }}
-          className={`px-4 py-2 text-xs font-medium rounded-xl transition-colors cursor-pointer ${
-            danger
-              ? 'bg-rose-600 hover:bg-rose-700 text-[#FFFFFF] shadow-xs'
-              : 'hy-btn-primary'
+          className={`px-4 py-2 text-xs font-medium rounded-xl cursor-pointer ${
+            danger ? 'hy-btn-danger' : 'hy-btn-primary'
           }`}
         >
           {confirmLabel}

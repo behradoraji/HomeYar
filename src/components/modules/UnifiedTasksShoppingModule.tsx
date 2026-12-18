@@ -136,14 +136,12 @@ export const UnifiedTasksShoppingModule: React.FC<UnifiedTasksShoppingModuleProp
     <div className="space-y-5">
       {/* Unified Hub Top Switcher + Live Metrics Strip */}
       <div className="hy-card p-4 sm:p-5 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2 p-1 rounded-xl bg-[var(--hy-surface-muted)] border border-[var(--hy-border)]">
+        <div className="hy-segmented flex-wrap">
           <button
             type="button"
             onClick={() => setActiveArea('tasks')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeArea === 'tasks'
-                ? 'hy-btn-primary shadow-xs'
-                : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+            className={`hy-segmented-btn flex items-center gap-2 px-4 py-2 text-xs font-bold cursor-pointer ${
+              activeArea === 'tasks' ? 'hy-segmented-btn-active' : ''
             }`}
           >
             <ListTodo className="w-4 h-4" />
@@ -156,10 +154,8 @@ export const UnifiedTasksShoppingModule: React.FC<UnifiedTasksShoppingModuleProp
           <button
             type="button"
             onClick={() => setActiveArea('shopping')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeArea === 'shopping'
-                ? 'hy-btn-primary shadow-xs'
-                : 'text-[var(--hy-text-muted)] hover:text-[var(--hy-text)]'
+            className={`hy-segmented-btn flex items-center gap-2 px-4 py-2 text-xs font-bold cursor-pointer ${
+              activeArea === 'shopping' ? 'hy-segmented-btn-active' : ''
             }`}
           >
             <ShoppingCart className="w-4 h-4" />
@@ -189,7 +185,7 @@ export const UnifiedTasksShoppingModule: React.FC<UnifiedTasksShoppingModuleProp
           </div>
           <span aria-hidden="true" className="text-[var(--hy-border-strong)]">·</span>
           <div className="flex items-center gap-1.5 text-[var(--hy-text-muted)]">
-            <Boxes className="w-3.5 h-3.5 text-amber-600" />
+            <Boxes className="w-3.5 h-3.5 text-[var(--hy-warning)]" />
             <span>کمبود انبارک:</span>
             <strong className="text-[var(--hy-text)] tabular-nums">
               {toPersianDigits(lowStockCount)}
@@ -197,7 +193,7 @@ export const UnifiedTasksShoppingModule: React.FC<UnifiedTasksShoppingModuleProp
           </div>
           <span aria-hidden="true" className="text-[var(--hy-border-strong)] hidden sm:inline">·</span>
           <div className="hidden sm:flex items-center gap-1.5 text-[var(--hy-text-muted)]">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--hy-success)]" />
             <span>آرشیو وظایف:</span>
             <strong className="text-[var(--hy-text)] tabular-nums">
               {toPersianDigits(completedTasksCount)}

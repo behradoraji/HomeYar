@@ -75,10 +75,10 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
       <div className="space-y-4">
         {/* Shared Web + Android Cloud Sync or Standard Account Server Sync Status */}
         <div
-          className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          className={`p-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
             cloud.firebaseUid || (hasServerSyncSession && serverSync.state !== 'error')
-              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-              : 'bg-sky-50/70 border-sky-200 text-sky-950'
+              ? 'hy-alert-success'
+              : 'hy-alert-info'
           }`}
         >
           <div className="space-y-1">
@@ -153,17 +153,15 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         {/* Connection & Service Worker Summary */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div
-            className={`p-3.5 rounded-xl border ${
-              snapshot.isOnline
-                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                : 'bg-amber-50 border-amber-300 text-amber-950'
+            className={`p-3.5 rounded-xl ${
+              snapshot.isOnline ? 'hy-alert-success' : 'hy-alert-warning'
             }`}
           >
             <div className="flex items-center gap-2 text-xs font-bold">
               {snapshot.isOnline ? (
-                <Wifi className="w-4 h-4 text-emerald-700" />
+                <Wifi className="w-4 h-4 shrink-0" />
               ) : (
-                <WifiOff className="w-4 h-4 text-amber-800" />
+                <WifiOff className="w-4 h-4 shrink-0" />
               )}
               <span>{snapshot.isOnline ? 'متصل به اینترنت (آنلاین)' : 'حالت آفلاین فعال'}</span>
             </div>
@@ -248,7 +246,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         <div className="max-h-60 overflow-y-auto space-y-2 border border-[var(--hy-border)] rounded-xl p-2.5 bg-[var(--hy-surface-muted)]">
           {snapshot.queue.length === 0 ? (
             <div className="py-8 text-center text-xs text-[var(--hy-text-subtle)] space-y-1">
-              <ShieldCheck className="w-7 h-7 text-emerald-500 mx-auto" />
+              <ShieldCheck className="w-7 h-7 text-[var(--hy-success)] mx-auto" />
               <div>همه داده‌های خانه ذخیره و به‌روز هستند. صف تغییر معوقه‌ای وجود ندارد.</div>
             </div>
           ) : (
@@ -259,9 +257,9 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   {item.status === 'pending' ? (
-                    <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                    <Clock className="w-4 h-4 text-[var(--hy-warning)] shrink-0" />
                   ) : (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-[var(--hy-success)] shrink-0" />
                   )}
                   <div className="min-w-0">
                     <div className="font-semibold text-[var(--hy-text)] truncate">{item.label}</div>
@@ -272,10 +270,8 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                 </div>
 
                 <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
-                    item.status === 'pending'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-emerald-100 text-emerald-800'
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                    item.status === 'pending' ? 'hy-badge-warning' : 'hy-badge-success'
                   }`}
                 >
                   {item.status === 'pending' ? 'در صف همگام‌سازی' : `همگام شد (${item.syncedAt || '✓'})`}
